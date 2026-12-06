@@ -156,6 +156,9 @@ html, body {
 .memo .line { height: 2px; background: var(--ink); opacity: 0.5; margin: 8px 0 4px; border-radius: 2px; }
 .memo .stat { display: flex; justify-content: space-between; font-size: 24px; height: 35px; align-items: center; }
 .memo .stat b { font-size: 26px; }
+.memo .stat.total { display: block; text-align: center; white-space: nowrap; font-size: 22px; line-height: 35px; }
+.memo .stat.total b { margin: 0 2px; }
+.memo .stat-sub { font-size: 17px; color: var(--ink-soft); height: 26px; }
 
 .rainbow {
   background: conic-gradient(#f4a0a0, #f6d38a, #b6e0a0, #9fd4f2, #c3a6ee, #f4a0a0) !important;

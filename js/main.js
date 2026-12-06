@@ -9,6 +9,14 @@ import { Corn, N, ST } from './corn.js';
 import { Sfx } from './audio.js';
 import { Sparkles, GlowPool, Beams } from './fx.js';
 
+// ---------------- 밸런스 상수 (업그레이드로 바꿀 수 있는 값) ----------------
+export const FIRE_DURATION = 8;           // 불이 켜져 있는 시간(초). 마지막 1.5초 동안 불꽃이 줄어든다
+export const DUD_CHANCE = 0.15;           // 쏟을 때 알이 불발 알이 될 확률
+export const POP_CHANCE_PER_TICK = 0.05;  // 틱마다 각 알이 터질 확률
+export const TICK_INTERVAL = 0.3;         // 터짐 판정 간격(초)
+export const CHAIN_CHANCE = 0.35;         // 연쇄 반경 안의 알이 따라 터질 확률
+const FIRE_FADE = 1.5;                    // 불꽃이 줄어드는 시간(초)
+
 // ---------------- 등급 ----------------
 const GRADES = [
   { name: '일반', color: '#F7F1E3' },
@@ -129,6 +137,7 @@ const $ = (id) => document.getElementById(id);
 const ui = {
   fire: $('fireBtn'), intro: $('intro'), start: $('startBtn'), result: $('result'),
   again: $('againBtn'), list: $('resultList'), rChain: $('resultChain'), rDud: $('resultDud'),
+  rPopped: $('resultPopped'), rDudInfo: $('resultDudInfo'),
   chain: $('chain'), chainNow: $('chainNow'), chainMax: $('chainMax'),
 };
 function setFire(text, enabled) {
@@ -180,6 +189,9 @@ const game = {
   mythIdx: -1,
   spawned: 0,
   heatStart: 0,
+  fireStart: 0,
+  fireOn: false,
+  scorchT: -1,
   nextTick: 0,
   lastEvent: 0,
   scheduled: [],
@@ -234,12 +246,13 @@ function lightFire() {
   game.ignited = false;
 }
 
+// 불 제한 시간이 끝나면 불만 끈다. 이미 예약된 연쇄는 heating 상태에서 계속 처리된다.
 function turnOff() {
+  game.fireOn = false;
   K.flames.target = 0;
   sfx.stopHiss();
   game.knobT = 0;
   game.knobDir = -1;
-  setState('cooling');
   setFire('불 끄는 중…', false);
 }
 
@@ -347,12 +360,13 @@ function popKernel(e) {
       break;
   }
 
-  // 연쇄: 반경 안의 알이 각각 35% 확률로 0.15초 뒤 터진다
+  // 연쇄: 반경 안의 알이 각각 CHAIN_CHANCE 확률로 0.15초 뒤 터진다 (불이 꺼진 뒤에는 새 연쇄 없음)
+  if (!game.fireOn) return;
   const R2 = 0.14 * 0.14;
   for (let j = 0; j < N; j++) {
-    if (corn.state[j] !== ST.KERNEL || game.sched[j]) continue;
+    if (corn.state[j] !== ST.KERNEL || game.sched[j] || corn.dud[j]) continue;
     const dx = corn.pos[j * 3] - p.x, dy = corn.pos[j * 3 + 1] - p.y, dz = corn.pos[j * 3 + 2] - p.z;
-    if (dx * dx + dy * dy + dz * dz < R2 && Math.random() < 0.35) {
+    if (dx * dx + dy * dy + dz * dz < R2 && Math.random() < CHAIN_CHANCE) {
       schedule(j, game.t + 0.15, e.depth + 1, e.chain);
     }
   }
@@ -381,14 +395,21 @@ function updateChainUI(bump) {
 }
 
 function showResult() {
-  const dud = Array.from(corn.state).filter((s) => s === ST.KERNEL).length;
+  let popped = 0, left = 0, duds = 0;
+  for (let i = 0; i < N; i++) {
+    if (corn.state[i] === ST.POP) popped++;
+    else if (corn.state[i] === ST.KERNEL) { left++; if (corn.dud[i]) duds++; }
+  }
   ui.list.innerHTML = GRADES.map((g, k) => {
     const n = game.counts[k];
     const dot = g.rainbow ? 'class="dot rainbow"' : `class="dot" style="background:${g.color}"`;
     return `<li class="${n ? '' : 'zero'}"><span ${dot}></span><span class="name">${g.name}</span><b>${n}</b></li>`;
   }).join('');
   ui.rChain.textContent = game.maxChain;
-  ui.rDud.textContent = dud;
+  ui.rPopped.textContent = popped;
+  ui.rDud.textContent = left;
+  ui.rDudInfo.textContent = `불발 알 ${duds}개 · 시간 안에 못 터진 알 ${left - duds}개`;
+  game.scorchT = 0; // 불발 알이 그을린 색으로 서서히 바뀐다
   ui.result.classList.add('show');
   sfx.paper();
   setState('result');
@@ -437,7 +458,7 @@ function updateBag(dt) {
       v.multiplyScalar(0.6);
       v.x += (Math.random() - 0.5) * 0.9;
       v.z += (Math.random() - 0.5) * 0.9;
-      corn.spawn(game.spawned, m, v);
+      corn.spawn(game.spawned, m, v, Math.random() < DUD_CHANCE);
       if (game.spawned % 6 === 0) sfx.tick(0.12);
       game.spawned++;
     }
@@ -573,6 +594,8 @@ function frame(now) {
         game.ignited = true;
         K.flames.target = 1;
         sfx.ignite();
+        game.fireOn = true;
+        game.fireStart = game.t;
         game.heatStart = game.t + 1.5;
         game.nextTick = game.heatStart;
         game.lastEvent = game.heatStart;
@@ -581,11 +604,17 @@ function frame(now) {
       }
       break;
     case 'heating': {
-      // 0.3초마다 각 알이 5% 확률로 터진다
-      if (game.t >= game.nextTick) {
-        game.nextTick += 0.3;
+      // 불 제한 시간: 마지막 FIRE_FADE 초 동안 불꽃이 점점 작아지고, 끝나면 꺼진다
+      if (game.fireOn) {
+        const remain = game.fireStart + FIRE_DURATION - game.t;
+        if (remain <= 0) turnOff();
+        else K.flames.target = Math.min(1, remain / FIRE_FADE);
+      }
+      // TICK_INTERVAL 마다 각 알이 POP_CHANCE_PER_TICK 확률로 터진다 (불이 켜져 있을 때만)
+      if (game.fireOn && game.t >= game.nextTick) {
+        game.nextTick += TICK_INTERVAL;
         for (let i = 0; i < N; i++) {
-          if (corn.state[i] === ST.KERNEL && !game.sched[i] && Math.random() < 0.05) {
+          if (corn.state[i] === ST.KERNEL && !game.sched[i] && !corn.dud[i] && Math.random() < POP_CHANCE_PER_TICK) {
             schedule(i, game.t, 0, game.chainSize.length);
             game.chainSize.push(0);
           }
@@ -603,14 +632,14 @@ function frame(now) {
           game.scheduled.splice(k, 1);
         }
       }
-      let left = 0;
-      for (let i = 0; i < N; i++) if (corn.state[i] === ST.KERNEL) left++;
-      const allDone = left === 0 && game.scheduled.length === 0;
-      if ((allDone && game.t - game.lastEvent > 1.2) || game.t - game.lastEvent > 10) turnOff();
+      // 불이 꺼지고 예약된 연쇄까지 모두 끝나면 결과로
+      if (!game.fireOn && game.scheduled.length === 0) {
+        setState('cooling');
+      }
       break;
     }
     case 'cooling':
-      if (game.stateT > 1.1) showResult();
+      if (game.stateT > 1.2) showResult();
       break;
     case 'clearing':
       if (!corn.collecting && game.stateT > 0.5) startRound();
@@ -619,7 +648,12 @@ function frame(now) {
 
   updateLighterKnob(dt);
   updateFlames(K.flames, dt, game.realT);
-  corn.step(dt, game.state === 'heating' && game.t > game.heatStart - 1);
+  corn.step(dt, game.fireOn && game.t > game.heatStart - 1);
+  if (game.scorchT >= 0) {
+    game.scorchT = Math.min(1, game.scorchT + dt / 0.8);
+    corn.scorch(game.scorchT);
+    if (game.scorchT >= 1) game.scorchT = -1;
+  }
   corn.writeMatrices(game.t);
   sparkles.update(dt);
   beams.update(dt);

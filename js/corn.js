@@ -68,14 +68,18 @@ export class Corn {
     this.size = new Float32Array(N);
     this.shake = new Float32Array(N);
     this.grade = new Int8Array(N);
+    this.dud = new Uint8Array(N);        // 1 이면 절대 터지지 않는 불발 알
     this.quat = Array.from({ length: N }, () => new THREE.Quaternion());
     this.ang = Array.from({ length: N }, () => new THREE.Vector3());
     this.collect = Array.from({ length: N }, () => ({ from: new THREE.Vector3(), to: new THREE.Vector3(), t: 0, delay: 0 }));
 
-    const kMat = toon(0xd9a94e);
+    const kMat = toon(0xffffff);
     const k = instancedToon(kernelGeometry(), kMat, N, 0.14);
     this.kernels = k.mesh;
     scene.add(k.mesh, k.outline);
+    this.kernelColor = new THREE.Color(0xd9a94e);
+    this.scorchColor = new THREE.Color(0xa06a38); // 살짝 그을린 갈색
+    for (let i = 0; i < N; i++) this.kernels.setColorAt(i, this.kernelColor);
 
     const pMat = toon(0xffffff);
     const p = instancedToon(popcornGeometry(), pMat, N, 0.07);
@@ -95,11 +99,14 @@ export class Corn {
     this.state.fill(ST.NONE);
     this.shake.fill(0);
     this.grade.fill(-1);
+    this.dud.fill(0);
+    this.scorch(0);
     this.writeMatrices(0);
   }
 
-  spawn(i, p, v) {
+  spawn(i, p, v, dud = false) {
     this.state[i] = ST.KERNEL;
+    this.dud[i] = dud ? 1 : 0;
     this.pos.set([p.x, p.y, p.z], i * 3);
     this.vel.set([v.x, v.y, v.z], i * 3);
     this.r[i] = KERNEL_R;
@@ -152,6 +159,17 @@ export class Corn {
       this.vel[o + 2] += (Math.sin(a) * d - this.pos[o + 2]) * 5;
       this.vel[o + 1] += 0.8 + Math.random() * 0.6;
     }
+  }
+
+  // 불발 알을 그을린 색으로 (k: 0=원래 색, 1=완전히 그을림)
+  scorch(k) {
+    const c = new THREE.Color();
+    for (let i = 0; i < N; i++) {
+      c.copy(this.kernelColor);
+      if (this.dud[i]) c.lerp(this.scorchColor, k);
+      this.kernels.setColorAt(i, c);
+    }
+    this.kernels.instanceColor.needsUpdate = true;
   }
 
   setColor(i, color) {
