@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#3a2e28" />
+  <title>팝콘 타임 · Cozy Popcorn</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Gaegu:wght@400;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="c"></canvas>
+
+  <!-- 연쇄 카운터 -->
+  <div id="chain" class="paper small">
+    <div class="row"><span>연쇄</span><b id="chainNow">0</b></div>
+    <div class="row sub"><span>최고</span><b id="chainMax">0</b></div>
+  </div>
+
+  <!-- 불 켜기 버튼 -->
+  <div id="bottom">
+    <button id="fireBtn" class="btn" disabled>옥수수 붓는 중…</button>
+  </div>
+
+  <!-- 시작 메모 -->
+  <div id="intro" class="overlay show">
+    <div class="memo">
+      <div class="tape"></div>
+      <h1>오늘의 팝콘</h1>
+      <p>옥수수 80알이 기다리고 있어요.<br />불을 켜고 톡톡 터지는 소리를 들어봐요.</p>
+      <p class="hint">소리가 나니 무음 모드를 꺼주세요 🔈</p>
+      <button id="startBtn" class="btn">시작하기</button>
+    </div>
+  </div>
+
+  <!-- 결과 메모 -->
+  <div id="result" class="overlay">
+    <div class="memo">
+      <div class="tape"></div>
+      <h2>이번 판 팝콘 기록</h2>
+      <ul id="resultList"></ul>
+      <div class="line"></div>
+      <div class="stat"><span>최장 연쇄</span><b id="resultChain">0</b></div>
+      <div class="stat"><span>못 터진 알</span><b id="resultDud">0</b></div>
+      <button id="againBtn" class="btn">다시 하기</button>
+    </div>
+  </div>
+
+  <div id="loading">부엌 정리하는 중…</div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
