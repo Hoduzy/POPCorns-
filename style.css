@@ -37,9 +37,43 @@ html, body {
   border: 2px solid rgba(58, 46, 40, 0.75);
 }
 
+/* 코인 아이콘 */
+.coin {
+  display: inline-block;
+  width: 16px; height: 16px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #fbe39a 0 30%, #e9b949 31% 70%, #c98f2e 71%);
+  border: 2px solid var(--ink);
+  vertical-align: -2px;
+  margin-right: 4px;
+  flex: none;
+}
+.coin.big { width: 22px; height: 22px; vertical-align: -4px; }
+
+/* 보유 코인 */
+#wallet {
+  position: fixed;
+  z-index: 20;
+  top: calc(14px + env(safe-area-inset-top));
+  left: calc(14px + env(safe-area-inset-left));
+  padding: 6px 16px 4px 12px;
+  font-size: 28px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  transform: rotate(-1.5deg);
+}
+#wallet.bump { animation: bump 0.35s ease-out; }
+@keyframes bump {
+  0% { transform: rotate(-1.5deg) scale(1); }
+  40% { transform: rotate(2deg) scale(1.18); }
+  100% { transform: rotate(-1.5deg) scale(1); }
+}
+
 /* 연쇄 카운터 */
 #chain {
   position: fixed;
+  z-index: 20;
   top: calc(14px + env(safe-area-inset-top));
   right: calc(14px + env(safe-area-inset-right));
   padding: 6px 14px 4px;
@@ -95,6 +129,7 @@ html, body {
 /* 메모 오버레이 */
 .overlay {
   position: fixed;
+  z-index: 10;
   inset: 0;
   display: flex;
   align-items: center;
@@ -176,3 +211,78 @@ html, body {
   transition: opacity 0.5s;
 }
 #loading.hide { opacity: 0; pointer-events: none; }
+
+/* ---------- 결과창: 코인 정산 ---------- */
+#result .memo { width: min(430px, 92vw); max-height: calc(100% - 24px); overflow-y: auto; }
+#resultList li .cnt { min-width: 44px; text-align: right; font-size: 22px; }
+#resultList li .rate { min-width: 58px; text-align: right; font-size: 17px; color: var(--ink-soft); }
+#resultList li .earn { min-width: 64px; text-align: right; }
+.coinTotal {
+  font-size: 26px;
+  margin: 2px 0 4px;
+  display: flex; align-items: center; justify-content: center; gap: 4px;
+  transition: transform 0.15s;
+}
+.coinTotal b { font-size: 32px; color: #8a5a1c; }
+.coinTotal.bump { transform: scale(1.15) rotate(-2deg); }
+.btnRow { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+.btnRow .btn { padding: 10px 26px 8px; }
+.btn.alt { background: #f2d98a; }
+
+/* ---------- 상점 (장면이 보이게 오른쪽에) ---------- */
+.overlay.side { background: transparent; justify-content: flex-end; padding: 70px 18px 18px; align-items: center; }
+.shopMemo {
+  width: min(380px, 92vw);
+  max-height: calc(100% - 10px);
+  overflow-y: auto;
+  padding: 26px 22px 14px;
+}
+.overlay.side .memo { transform: rotate(1deg) translateX(40px) scale(0.95); }
+.overlay.side.show .memo { transform: rotate(1deg) translateX(0) scale(1); }
+.shopCoins { font-size: 26px; margin: -4px 0 8px; display: flex; justify-content: center; align-items: center; gap: 4px; }
+#shopList .item {
+  text-align: left;
+  background: rgba(255, 252, 244, 0.85);
+  border: 2px solid rgba(58, 46, 40, 0.6);
+  border-radius: 14px;
+  padding: 8px 12px 10px;
+  margin: 0 0 10px;
+  position: relative;
+  transition: opacity 0.2s;
+}
+#shopList .head { display: flex; justify-content: space-between; align-items: baseline; }
+#shopList .iname { font-size: 26px; font-weight: 700; }
+#shopList .pips { font-size: 16px; letter-spacing: 2px; color: #b9873a; }
+#shopList .tier { font-size: 22px; }
+#shopList .effect { font-size: 16px; color: var(--ink-soft); line-height: 1.25; margin: 2px 0 6px; }
+#shopList .buy {
+  font-family: inherit; font-weight: 700; font-size: 22px;
+  color: var(--ink); background: #f2d98a;
+  border: 2px solid var(--ink); border-radius: 999px;
+  padding: 3px 16px 1px; box-shadow: 0 3px 0 var(--ink);
+  display: inline-flex; align-items: center; gap: 2px;
+  cursor: pointer; touch-action: manipulation;
+}
+#shopList .buy:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 1px 0 var(--ink); }
+#shopList .item.poor { opacity: 0.45; }
+#shopList .item.poor .buy { background: var(--cream); }
+#shopList .item.max .buy { background: var(--cream); box-shadow: none; opacity: 0.8; }
+#shopList .item.shake { animation: shake 0.3s; }
+@keyframes shake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-6px); }
+  75% { transform: translateX(6px); }
+}
+.link {
+  font-family: inherit; font-size: 16px; color: var(--ink-soft);
+  background: none; border: none; text-decoration: underline;
+  margin-top: 10px; padding: 4px 8px; cursor: pointer;
+}
+
+/* 세로 화면: 상점은 아래쪽에 붙어서 팬이 보이게 */
+@media (max-aspect-ratio: 1/1) {
+  .overlay.side { justify-content: center; align-items: flex-end; padding: 18px 12px calc(12px + env(safe-area-inset-bottom)); }
+  .shopMemo { width: min(560px, 96vw); max-height: 42vh; padding-top: 18px; }
+  .overlay.side .memo { transform: rotate(0.5deg) translateY(40px); }
+  .overlay.side.show .memo { transform: rotate(0.5deg) translateY(0); }
+}

@@ -22,6 +22,9 @@
 <body>
   <canvas id="c"></canvas>
 
+  <!-- 보유 코인 -->
+  <div id="wallet" class="paper small"><span class="coin big"></span><b id="walletNum">0</b></div>
+
   <!-- 연쇄 카운터 -->
   <div id="chain" class="paper small">
     <div class="row"><span>연쇄</span><b id="chainNow">0</b></div>
@@ -38,7 +41,7 @@
     <div class="memo">
       <div class="tape"></div>
       <h1>오늘의 팝콘</h1>
-      <p>옥수수 80알이 기다리고 있어요.<br />불을 켜고 톡톡 터지는 소리를 들어봐요.</p>
+      <p>옥수수알이 기다리고 있어요.<br />불을 켜고 톡톡 터지는 소리를 들어봐요.</p>
       <p class="hint">소리가 나니 무음 모드를 꺼주세요 🔈</p>
       <button id="startBtn" class="btn">시작하기</button>
     </div>
@@ -54,7 +57,23 @@
       <div class="stat"><span>최장 연쇄</span><b id="resultChain">0</b></div>
       <div class="stat total">터진 팝콘 <b id="resultPopped">0</b>개 / 못 터진 알 <b id="resultDud">0</b>개</div>
       <div class="stat-sub" id="resultDudInfo"></div>
-      <button id="againBtn" class="btn">다시 하기</button>
+      <div class="coinTotal"><span class="coin big"></span>획득 코인 <b id="resultCoins">+0</b></div>
+      <div class="btnRow">
+        <button id="shopBtn" class="btn alt">상점</button>
+        <button id="againBtn" class="btn">다시 하기</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 상점 메모 (장면이 보이도록 옆에 붙는다) -->
+  <div id="shop" class="overlay side">
+    <div class="memo shopMemo">
+      <div class="tape"></div>
+      <h2>상점</h2>
+      <div class="shopCoins"><span class="coin big"></span><b id="shopCoins">0</b></div>
+      <div id="shopList"></div>
+      <button id="shopClose" class="btn">닫기</button>
+      <div><button id="resetSave" class="link">처음부터</button></div>
     </div>
   </div>
 

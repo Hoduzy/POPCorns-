@@ -283,6 +283,46 @@ export class Sfx {
     o.stop(t + 0.55); lfo.stop(t + 0.55);
   }
 
+  // 동전 짤랑 (촤라락 올라갈 때 여러 번)
+  coin(pitch = 1, vol = 0.18) {
+    if (!this.ok) return;
+    const t = this.now;
+    const f = 1975 * pitch * (0.97 + Math.random() * 0.06);
+    this.tone('sine', f, t, 0.001, vol, 0.12);
+    this.tone('sine', f * 1.5, t + 0.035, 0.001, vol * 0.8, 0.18);
+    this.tone('triangle', f * 2.7, t, 0.001, vol * 0.15, 0.05);
+  }
+
+  // 정산 끝: 동전 와르르 + 반짝
+  coinsTotal() {
+    if (!this.ok) return;
+    const t = this.now;
+    for (let i = 0; i < 7; i++) {
+      const f = 1800 + Math.random() * 1400;
+      this.tone('sine', f, t + i * 0.035 + Math.random() * 0.02, 0.001, 0.12, 0.16);
+    }
+    [1318.5, 1568, 2093].forEach((f, i) => this.tone('triangle', f, t + 0.25 + i * 0.07, 0.004, 0.14, 0.5));
+  }
+
+  // 업그레이드 구매
+  buy() {
+    if (!this.ok) return;
+    const t = this.now;
+    [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {
+      this.tone('triangle', f, t + i * 0.06, 0.004, 0.16, 0.35);
+      this.tone('sine', f * 2, t + i * 0.06, 0.002, 0.05, 0.2);
+    });
+    this.coin(1.2, 0.15);
+  }
+
+  // 돈이 부족할 때
+  nope() {
+    if (!this.ok) return;
+    const t = this.now;
+    this.tone('triangle', 330, t, 0.005, 0.12, 0.12);
+    this.tone('triangle', 262, t + 0.1, 0.005, 0.12, 0.16);
+  }
+
   // 결과창 종이 소리
   paper() {
     if (!this.ok) return;

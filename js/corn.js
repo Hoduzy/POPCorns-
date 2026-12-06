@@ -4,7 +4,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { toon, instancedToon } from './toon.js';
 import { PAN, panInnerRadius } from './kitchen.js';
 
-export const N = 80;
+export const N = 250; // 최대 알 개수 (가장 큰 팬 기준). 실제 개수는 팬 단계에 따라 쏟는 양으로 정해진다
 export const ST = { NONE: 0, KERNEL: 1, POP: 3, COLLECT: 4 };
 
 const G = -14;           // 중력 (보기 좋게 조정한 값)
@@ -153,7 +153,7 @@ export class Corn {
   spread() {
     for (let i = 0; i < N; i++) {
       if (this.state[i] !== ST.KERNEL) continue;
-      const a = Math.random() * Math.PI * 2, d = Math.sqrt(Math.random()) * 0.68;
+      const a = Math.random() * Math.PI * 2, d = Math.sqrt(Math.random()) * (PAN.innerBottomR - 0.14);
       const o = i * 3;
       this.vel[o] += (Math.cos(a) * d - this.pos[o]) * 5;
       this.vel[o + 2] += (Math.sin(a) * d - this.pos[o + 2]) * 5;
@@ -179,13 +179,15 @@ export class Corn {
 
   // 그릇으로 날아가며 치워지는 연출
   startCollect(target) {
-    let k = 0;
+    let k = 0, total = 0;
+    for (let i = 0; i < N; i++) if (this.state[i] !== ST.NONE) total++;
+    const stagger = Math.min(0.012, 0.9 / Math.max(1, total)); // 많아도 1초 남짓에 다 치운다
     for (let i = 0; i < N; i++) {
       if (this.state[i] === ST.NONE) continue;
       const c = this.collect[i];
       this.position(i, c.from);
       c.to.copy(target).add(this._v.set((Math.random() - 0.5) * 0.5, 0.25 + Math.random() * 0.2, (Math.random() - 0.5) * 0.5));
-      c.delay = k * 0.012 + Math.random() * 0.15;
+      c.delay = k * stagger + Math.random() * 0.15;
       c.t = 0;
       c.kernel = this.state[i] === ST.KERNEL;
       this.state[i] = ST.COLLECT;

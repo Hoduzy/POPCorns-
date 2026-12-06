@@ -4,18 +4,63 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { buildKitchen, makeBag, updateFlames, PAN } from './kitchen.js';
+import { buildKitchen, makeBag, updateFlames, styleFlames, setPanSize, makeIgniter, PAN } from './kitchen.js';
 import { Corn, N, ST } from './corn.js';
 import { Sfx } from './audio.js';
 import { Sparkles, GlowPool, Beams } from './fx.js';
 
-// ---------------- 밸런스 상수 (업그레이드로 바꿀 수 있는 값) ----------------
-export const FIRE_DURATION = 8;           // 불이 켜져 있는 시간(초). 마지막 1.5초 동안 불꽃이 줄어든다
-export const DUD_CHANCE = 0.15;           // 쏟을 때 알이 불발 알이 될 확률
-export const POP_CHANCE_PER_TICK = 0.05;  // 틱마다 각 알이 터질 확률
-export const TICK_INTERVAL = 0.3;         // 터짐 판정 간격(초)
-export const CHAIN_CHANCE = 0.35;         // 연쇄 반경 안의 알이 따라 터질 확률
-const FIRE_FADE = 1.5;                    // 불꽃이 줄어드는 시간(초)
+// ================= 밸런스 설정: 숫자만 바꿔서 조절 =================
+export const CONFIG = {
+  // 업그레이드 0단계 기준값
+  FIRE_DURATION: 8,           // 불이 켜져 있는 시간(초)
+  FIRE_FADE: 1.5,             // 마지막에 불꽃이 줄어드는 시간(초)
+  DUD_CHANCE: 0.15,           // 쏟을 때 알이 불발 알이 될 확률
+  POP_CHANCE_PER_TICK: 0.05,  // 틱마다 각 알이 터질 확률
+  TICK_INTERVAL: 0.3,         // 터짐 판정 간격(초)
+  CHAIN_CHANCE: 0.35,         // 연쇄 반경 안의 알이 따라 터질 확률
+  CHAIN_RADIUS: 0.14,         // 연쇄 반경
+
+  // 등급별 코인: 일반, 버터, 레어, 에픽, 전설, 신화
+  COINS: [1, 3, 15, 60, 400, 5000],
+
+  // 업그레이드. prices[i] 는 i 단계 → i+1 단계 가격
+  upgrades: {
+    fire: {
+      label: '불',
+      names: ['성냥', '라이터', '토치', '가스버너', '화염방사기'],
+      prices: [20, 80, 300, 1200],
+      durationPerLevel: 2,       // 단계마다 FIRE_DURATION +2초
+      popChancePerLevel: 0.01,   // 단계마다 POP_CHANCE_PER_TICK +0.01
+      // 단계별 불꽃 모양: 바깥/안쪽/바닥빛 색, 퍼지는 정도, 높이
+      flames: [
+        { outer: 0xe0873c, inner: 0xffd27a, glow: 0xffa050, size: 0.94, height: 0.8 },
+        { outer: 0xe9a548, inner: 0xffe4a3, glow: 0xffb860, size: 1.0, height: 0.9 },
+        { outer: 0x3f74e0, inner: 0xa9d0ff, glow: 0x7aa8ff, size: 1.05, height: 1.0 },
+        { outer: 0x2f66f2, inner: 0xc6e2ff, glow: 0x5a9cff, size: 1.13, height: 1.18 },
+        { outer: 0x7a4cf0, inner: 0xf0c8ff, glow: 0xb080ff, size: 1.24, height: 1.4 },
+      ],
+    },
+    pan: {
+      label: '팬',
+      names: ['작은 팬', '보통 팬', '큰 팬', '웍', '가마솥'],
+      prices: [30, 120, 450, 1800],
+      kernels: [60, 90, 130, 180, 250],    // 옥수수알 개수 (최대 250)
+      scale: [0.86, 1.0, 1.14, 1.28, 1.42], // 팬 지름 배율
+      depth: [0.92, 1.0, 1.08, 1.3, 1.6],   // 팬 깊이 배율
+      color: [0x4a4440, 0x4a4440, 0x47413d, 0x3c3836, 0x2f2c2b],
+    },
+    corn: {
+      label: '옥수수 품종',
+      names: ['일반', '국산', '유기농', '황금 옥수수'],
+      prices: [50, 250, 1000],
+      dudPerLevel: 0.03,      // 단계마다 DUD_CHANCE -0.03
+      rareMultPerLevel: 1.2,  // 단계마다 레어 이상 확률 ×1.2
+      kernelColor: [0xd9a94e, 0xdba548, 0xd6aa55, 0xe9b934],
+    },
+  },
+
+  SAVE_KEY: 'popcorns.save.v1',
+};
 
 // ---------------- 등급 ----------------
 const GRADES = [
@@ -29,14 +74,16 @@ const GRADES = [
 const RARE = 2, EPIC = 3, LEGEND = 4, MYTH = 5;
 const BAIT_COLOR = '#FFC23A';
 
-function rollGrade() {
+// m: 레어 이상 등급 확률 배율 (옥수수 품종 업그레이드). 버터는 20% 그대로, 나머지가 일반.
+function rollGrade(m = 1) {
   const r = Math.random();
-  if (r < 0.0005) return MYTH;   // 0.05%
-  if (r < 0.005) return LEGEND;  // 0.45%
-  if (r < 0.03) return EPIC;     // 2.5%
-  if (r < 0.10) return RARE;     // 7%
-  if (r < 0.30) return 1;        // 버터 20%
-  return 0;                      // 일반 70%
+  let c = 0.0005 * m;
+  if (r < c) return MYTH;        // 0.05%
+  if (r < (c += 0.0045 * m)) return LEGEND; // 0.45%
+  if (r < (c += 0.025 * m)) return EPIC;    // 2.5%
+  if (r < (c += 0.07 * m)) return RARE;     // 7%
+  if (r < c + 0.2) return 1;     // 버터 20%
+  return 0;                      // 일반
 }
 
 // 디버그용: 주소 뒤에 ?lucky 를 붙이면 높은 등급이 자주 나온다
@@ -51,8 +98,46 @@ function roll() {
     if (r < 0.6) return 1;
     return 0;
   }
-  return rollGrade();
+  return rollGrade(stats.rareMult);
 }
+
+// ---------------- 저장 / 업그레이드 단계 ----------------
+const save = { coins: 0, fire: 0, pan: 0, corn: 0 };
+const UP = CONFIG.upgrades;
+const maxLevel = (key) => UP[key].names.length - 1;
+
+function loadSave() {
+  try {
+    const d = JSON.parse(localStorage.getItem(CONFIG.SAVE_KEY) || 'null');
+    if (d && typeof d === 'object') {
+      save.coins = Math.max(0, Math.floor(Number(d.coins) || 0));
+      for (const k of ['fire', 'pan', 'corn']) {
+        save[k] = THREE.MathUtils.clamp(Math.floor(Number(d[k]) || 0), 0, maxLevel(k));
+      }
+    }
+  } catch (e) {
+    console.warn('저장 불러오기 실패', e);
+  }
+}
+function writeSave() {
+  try {
+    localStorage.setItem(CONFIG.SAVE_KEY, JSON.stringify(save));
+  } catch (e) {
+    console.warn('저장 실패', e);
+  }
+}
+
+// 업그레이드 단계를 반영한 실제 수치
+const stats = {};
+function computeStats() {
+  stats.fireDuration = CONFIG.FIRE_DURATION + UP.fire.durationPerLevel * save.fire;
+  stats.popChance = CONFIG.POP_CHANCE_PER_TICK + UP.fire.popChancePerLevel * save.fire;
+  stats.dudChance = Math.max(0, CONFIG.DUD_CHANCE - UP.corn.dudPerLevel * save.corn);
+  stats.rareMult = Math.pow(UP.corn.rareMultPerLevel, save.corn);
+  stats.kernels = Math.min(N, UP.pan.kernels[save.pan]);
+}
+loadSave();
+computeStats();
 
 // ---------------- 렌더러 ----------------
 const canvas = document.getElementById('c');
@@ -101,7 +186,7 @@ bag.visible = false;
 scene.add(bag);
 const corn = new Corn(scene);
 const sparkles = new Sparkles(scene);
-const glows = new GlowPool(scene, 48);
+const glows = new GlowPool(scene, 96);
 const beams = new Beams(scene);
 const sfx = new Sfx();
 
@@ -139,10 +224,225 @@ const ui = {
   again: $('againBtn'), list: $('resultList'), rChain: $('resultChain'), rDud: $('resultDud'),
   rPopped: $('resultPopped'), rDudInfo: $('resultDudInfo'),
   chain: $('chain'), chainNow: $('chainNow'), chainMax: $('chainMax'),
+  wallet: $('wallet'), walletNum: $('walletNum'), rCoins: $('resultCoins'),
+  shopBtn: $('shopBtn'), shop: $('shop'), shopList: $('shopList'), shopCoins: $('shopCoins'),
+  shopClose: $('shopClose'), resetSave: $('resetSave'),
 };
 function setFire(text, enabled) {
   ui.fire.textContent = text;
   ui.fire.disabled = !enabled;
+}
+
+// ---------------- 코인 표시 ----------------
+const fmt = (n) => Math.round(n).toLocaleString('ko-KR');
+let walletShown = save.coins;
+function setWallet(n, bump = false) {
+  walletShown = n;
+  ui.walletNum.textContent = fmt(n);
+  if (ui.shopCoins) ui.shopCoins.textContent = fmt(n);
+  if (bump) {
+    ui.wallet.classList.remove('bump');
+    void ui.wallet.offsetWidth;
+    ui.wallet.classList.add('bump');
+  }
+}
+setWallet(save.coins);
+
+// 결과창 코인 정산 애니메이션 (등급별로 차례대로 촤라락 → 합계 → 지갑)
+let payout = null;
+function startPayout(before, earned) {
+  const steps = [];
+  game.counts.forEach((n, k) => { if (n > 0) steps.push(k); });
+  payout = { before, earned, steps, idx: 0, t: 0, total: 0, phase: 'rows', lastTick: 0, rowDone: [] };
+  ui.rCoins.textContent = '+0';
+}
+function finishPayout() {
+  if (!payout) return;
+  game.counts.forEach((n, k) => setRow(k, n));
+  ui.rCoins.textContent = '+' + fmt(payout.earned);
+  setWallet(payout.before + payout.earned, true);
+  payout = null;
+}
+function setRow(k, n) {
+  const c = ui.list.querySelector(`.cnt[data-k="${k}"]`);
+  const e = ui.list.querySelector(`.earn[data-k="${k}"]`);
+  if (c) c.textContent = fmt(n);
+  if (e) e.textContent = fmt(n * CONFIG.COINS[k]);
+}
+function updatePayout(dt) {
+  const P = payout;
+  if (!P) return;
+  P.t += dt;
+  if (P.phase === 'rows') {
+    if (P.idx >= P.steps.length) { P.phase = 'total'; P.t = 0; return; }
+    const k = P.steps[P.idx];
+    const n = game.counts[k];
+    const dur = Math.min(0.9, 0.25 + n * 0.012);
+    const f = Math.min(1, P.t / dur);
+    const shown = Math.floor(n * f);
+    setRow(k, shown);
+    const sumBefore = P.steps.slice(0, P.idx).reduce((a, kk) => a + game.counts[kk] * CONFIG.COINS[kk], 0);
+    ui.rCoins.textContent = '+' + fmt(sumBefore + shown * CONFIG.COINS[k]);
+    if (P.t - P.lastTick > 0.055 && f < 1) {
+      P.lastTick = P.t;
+      sfx.coin(1 + k * 0.08 + f * 0.15, 0.12 + Math.min(k, 3) * 0.03);
+    }
+    if (f >= 1) {
+      sfx.coin(1.25 + k * 0.1, 0.22);
+      P.idx++;
+      P.t = 0;
+      P.lastTick = 0;
+    }
+  } else if (P.phase === 'total') {
+    if (P.t === dt) {
+      sfx.coinsTotal();
+      ui.rCoins.parentElement.classList.add('bump');
+      setTimeout(() => ui.rCoins.parentElement.classList.remove('bump'), 200);
+    }
+    // 지갑으로 옮겨 담기
+    const f = Math.min(1, P.t / 0.8);
+    setWallet(P.before + P.earned * (1 - Math.pow(1 - f, 2)));
+    if (f >= 1) finishPayout();
+  }
+}
+
+// ---------------- 상점 ----------------
+function pips(level, max) {
+  let s = '';
+  for (let i = 0; i <= max; i++) s += i <= level ? '●' : '○';
+  return s;
+}
+const pct = (v) => `${Math.round(v * 1000) / 10}%`;
+function effectText(key, from, to) {
+  const U = UP[key];
+  if (key === 'fire') {
+    const d = (l) => CONFIG.FIRE_DURATION + U.durationPerLevel * l;
+    const c = (l) => CONFIG.POP_CHANCE_PER_TICK + U.popChancePerLevel * l;
+    return to == null ? `불 ${d(from)}초 · 터질 확률 ${pct(c(from))}`
+      : `불 ${d(from)}초 → ${d(to)}초 · 터질 확률 ${pct(c(from))} → ${pct(c(to))}`;
+  }
+  if (key === 'pan') {
+    return to == null ? `옥수수 ${U.kernels[from]}알` : `옥수수 ${U.kernels[from]}알 → ${U.kernels[to]}알 · 팬이 더 커져요`;
+  }
+  const dud = (l) => Math.max(0, CONFIG.DUD_CHANCE - U.dudPerLevel * l);
+  const m = (l) => Math.pow(U.rareMultPerLevel, l);
+  return to == null ? `불발 ${pct(dud(from))} · 레어 이상 ×${m(from).toFixed(2)}`
+    : `불발 ${pct(dud(from))} → ${pct(dud(to))} · 레어 이상 ×${m(from).toFixed(2)} → ×${m(to).toFixed(2)}`;
+}
+function renderShop() {
+  ui.shopCoins.textContent = fmt(save.coins);
+  ui.shopList.innerHTML = ['fire', 'pan', 'corn'].map((key) => {
+    const U = UP[key], lv = save[key], max = maxLevel(key);
+    if (lv >= max) {
+      return `<div class="item max"><div class="head"><span class="iname">${U.label}</span><span class="pips">${pips(lv, max)}</span></div>
+        <div class="tier"><b>${U.names[lv]}</b></div><div class="effect">${effectText(key, lv)}</div>
+        <button class="buy" disabled>최고 단계!</button></div>`;
+    }
+    const price = U.prices[lv];
+    const poor = save.coins < price;
+    return `<div class="item ${poor ? 'poor' : ''}" data-key="${key}">
+      <div class="head"><span class="iname">${U.label}</span><span class="pips">${pips(lv, max)}</span></div>
+      <div class="tier">${U.names[lv]} → <b>${U.names[lv + 1]}</b></div>
+      <div class="effect">${effectText(key, lv, lv + 1)}</div>
+      <button class="buy" data-key="${key}"><span class="coin"></span>${fmt(price)}</button></div>`;
+  }).join('');
+}
+function openShop() {
+  finishPayout();
+  renderShop();
+  ui.result.classList.remove('show');
+  ui.shop.classList.add('show');
+  sfx.paper();
+}
+function closeShop() {
+  ui.shop.classList.remove('show');
+  ui.result.classList.add('show');
+  sfx.paper();
+}
+function buy(key) {
+  const U = UP[key], lv = save[key];
+  if (lv >= maxLevel(key)) return;
+  const price = U.prices[lv];
+  const row = ui.shopList.querySelector(`.item[data-key="${key}"]`);
+  if (save.coins < price) {
+    sfx.nope();
+    if (row) { row.classList.remove('shake'); void row.offsetWidth; row.classList.add('shake'); }
+    return;
+  }
+  save.coins -= price;
+  save[key] = lv + 1;
+  writeSave();
+  computeStats();
+  setWallet(save.coins, true);
+  sfx.buy();
+  applyUpgrades(key);
+  renderShop();
+}
+
+// 업그레이드 단계를 장면에 반영. changed 를 주면 그 물건만 연출과 함께 바뀐다.
+function applyUpgrades(changed = null) {
+  // 팬
+  const ps = UP.pan.scale[save.pan], pd = UP.pan.depth[save.pan];
+  K.pan.userData.bodyMat.color.set(UP.pan.color[save.pan]);
+  if (changed === 'pan') {
+    game.panAnim = { s0: PAN.scale, d0: PAN.depth, s1: ps, d1: pd, t: 0 };
+    sparkles.burst(new THREE.Vector3(0, PAN.rimY + 0.2, 0), '#ffe7a0', 30, 2.2, 0.9);
+  } else {
+    setPanSize(K.pan, ps, pd);
+  }
+  // 불꽃 + 점화 도구
+  styleFlames(K.flames, UP.fire.flames[save.fire], PAN.scale);
+  if (changed === 'fire' || !changed || K.lighter.userData.level !== save.fire) {
+    const old = K.lighter;
+    const tool = makeIgniter(save.fire);
+    tool.position.copy(old.position);
+    tool.position.y = 0;
+    tool.rotation.set(0, old.rotation.y, 0);
+    tool.userData.level = save.fire;
+    scene.remove(old);
+    scene.add(tool);
+    K.lighter = tool;
+    if (changed === 'fire') {
+      game.igniterAnim = 0;
+      tool.scale.setScalar(0.01);
+      tool.updateMatrixWorld();
+      sparkles.burst(tool.localToWorld(tool.userData.tip.clone()), '#ffcf7a', 24, 1.8, 0.7);
+      // 새 불꽃을 잠깐 켜서 보여준다
+      game.previewUntil = game.realT + 1.6;
+      sfx.ignite();
+    }
+  }
+  // 옥수수 품종: 알 색이 살짝 달라진다
+  corn.kernelColor.set(UP.corn.kernelColor[save.corn]);
+  corn.scorch(game.state === 'result' ? 1 : 0);
+  if (changed === 'corn') {
+    for (let i = 0; i < N; i++) {
+      if (corn.state[i] === ST.KERNEL && Math.random() < 0.3) sparkles.burst(corn.position(i, tmpV), '#ffe08a', 2, 1, 0.6);
+    }
+  }
+}
+
+function updateUpgradeAnims(dt) {
+  if (game.panAnim) {
+    const a = game.panAnim;
+    a.t += dt;
+    const k = Math.min(1, a.t / 0.7);
+    const e = ease.outBack(k);
+    setPanSize(K.pan, a.s0 + (a.s1 - a.s0) * e, a.d0 + (a.d1 - a.d0) * e);
+    styleFlames(K.flames, UP.fire.flames[save.fire], PAN.scale);
+    if (k >= 1) game.panAnim = null;
+  }
+  if (game.igniterAnim >= 0) {
+    game.igniterAnim += dt;
+    const k = Math.min(1, game.igniterAnim / 0.5);
+    K.lighter.scale.setScalar(Math.max(0.01, ease.outBack(k)));
+    if (k >= 1) game.igniterAnim = -1;
+  }
+  // 불 업그레이드 미리보기 (요리 중이 아닐 때만)
+  if (game.previewUntil > 0 && !game.fireOn) {
+    if (game.realT < game.previewUntil) K.flames.target = 1;
+    else { K.flames.target = 0; game.previewUntil = -1; sfx.stopHiss(); }
+  }
 }
 
 // iPad 사파리: 첫 터치 때 AudioContext 시작
@@ -172,8 +472,29 @@ ui.fire.addEventListener('click', () => {
 ui.again.addEventListener('click', () => {
   sfx.unlock();
   if (game.state !== 'result') return;
+  finishPayout();
   ui.result.classList.remove('show');
   clearPan();
+});
+ui.shopBtn.addEventListener('click', () => {
+  sfx.unlock();
+  if (game.state === 'result') openShop();
+});
+ui.shopClose.addEventListener('click', () => { sfx.unlock(); closeShop(); });
+ui.shopList.addEventListener('click', (e) => {
+  const b = e.target.closest('button.buy[data-key]');
+  if (b) { sfx.unlock(); buy(b.dataset.key); }
+});
+ui.resetSave.addEventListener('click', () => {
+  sfx.unlock();
+  if (!confirm('저장된 코인과 업그레이드를 모두 지우고 처음부터 할까요?')) return;
+  save.coins = 0; save.fire = 0; save.pan = 0; save.corn = 0;
+  try { localStorage.removeItem(CONFIG.SAVE_KEY); } catch (e) { /* 무시 */ }
+  writeSave();
+  computeStats();
+  setWallet(0, true);
+  applyUpgrades();
+  renderShop();
 });
 
 // ---------------- 게임 상태 ----------------
@@ -188,6 +509,10 @@ const game = {
   dimUntil: -1,
   mythIdx: -1,
   spawned: 0,
+  kernelCount: 60,
+  previewUntil: -1,
+  panAnim: null,
+  igniterAnim: -1,
   heatStart: 0,
   fireStart: 0,
   fireOn: false,
@@ -232,6 +557,8 @@ function resetRound() {
 
 function startRound() {
   resetRound();
+  computeStats();
+  game.kernelCount = stats.kernels;
   bag.visible = true;
   setState('pour');
   setFire('옥수수 붓는 중…', false);
@@ -362,11 +689,11 @@ function popKernel(e) {
 
   // 연쇄: 반경 안의 알이 각각 CHAIN_CHANCE 확률로 0.15초 뒤 터진다 (불이 꺼진 뒤에는 새 연쇄 없음)
   if (!game.fireOn) return;
-  const R2 = 0.14 * 0.14;
+  const R2 = CONFIG.CHAIN_RADIUS * CONFIG.CHAIN_RADIUS;
   for (let j = 0; j < N; j++) {
     if (corn.state[j] !== ST.KERNEL || game.sched[j] || corn.dud[j]) continue;
     const dx = corn.pos[j * 3] - p.x, dy = corn.pos[j * 3 + 1] - p.y, dz = corn.pos[j * 3 + 2] - p.z;
-    if (dx * dx + dy * dy + dz * dz < R2 && Math.random() < CHAIN_CHANCE) {
+    if (dx * dx + dy * dy + dz * dz < R2 && Math.random() < CONFIG.CHAIN_CHANCE) {
       schedule(j, game.t + 0.15, e.depth + 1, e.chain);
     }
   }
@@ -403,14 +730,23 @@ function showResult() {
   ui.list.innerHTML = GRADES.map((g, k) => {
     const n = game.counts[k];
     const dot = g.rainbow ? 'class="dot rainbow"' : `class="dot" style="background:${g.color}"`;
-    return `<li class="${n ? '' : 'zero'}"><span ${dot}></span><span class="name">${g.name}</span><b>${n}</b></li>`;
+    return `<li class="${n ? '' : 'zero'}"><span ${dot}></span><span class="name">${g.name}</span>`
+      + `<span class="cnt" data-k="${k}">0</span><span class="rate">×${CONFIG.COINS[k]}</span>`
+      + `<b class="earn" data-k="${k}">0</b></li>`;
   }).join('');
+  // 코인 정산: 바로 저장하고, 화면에서는 촤라락 올라가게
+  const earned = game.counts.reduce((a, n, k) => a + n * CONFIG.COINS[k], 0);
+  const before = save.coins;
+  save.coins += earned;
+  writeSave();
+  startPayout(before, earned);
   ui.rChain.textContent = game.maxChain;
   ui.rPopped.textContent = popped;
   ui.rDud.textContent = left;
   ui.rDudInfo.textContent = `불발 알 ${duds}개 · 시간 안에 못 터진 알 ${left - duds}개`;
   game.scorchT = 0; // 불발 알이 그을린 색으로 서서히 바뀐다
   ui.result.classList.add('show');
+  ui.shopBtn.disabled = false;
   sfx.paper();
   setState('result');
   setFire('다 됐어요!', false);
@@ -448,7 +784,7 @@ function updateBag(dt) {
     // 와르르 쏟기
     bag.position.copy(BAG_PIVOT).add(pourOffset(t));
     bag.rotation.set(0, 0, BAG_TILT + Math.sin(t * 22) * 0.05);
-    const want = Math.min(N, Math.floor(((t - 2.0) / 1.2) * N));
+    const want = Math.min(game.kernelCount, Math.floor(((t - 2.0) / 1.2) * game.kernelCount));
     if (game.spawned === 0) sfx.rustle();
     while (game.spawned < want) {
       bag.updateMatrixWorld();
@@ -458,8 +794,8 @@ function updateBag(dt) {
       v.multiplyScalar(0.6);
       v.x += (Math.random() - 0.5) * 0.9;
       v.z += (Math.random() - 0.5) * 0.9;
-      corn.spawn(game.spawned, m, v, Math.random() < DUD_CHANCE);
-      if (game.spawned % 6 === 0) sfx.tick(0.12);
+      corn.spawn(game.spawned, m, v, Math.random() < stats.dudChance);
+      if (game.spawned % Math.ceil(game.kernelCount / 13) === 0) sfx.tick(0.12);
       game.spawned++;
     }
   } else if (t < 3.9) {
@@ -604,17 +940,17 @@ function frame(now) {
       }
       break;
     case 'heating': {
-      // 불 제한 시간: 마지막 FIRE_FADE 초 동안 불꽃이 점점 작아지고, 끝나면 꺼진다
+      // 불 제한 시간(stats.fireDuration): 마지막 FIRE_FADE 초 동안 불꽃이 점점 작아지고, 끝나면 꺼진다
       if (game.fireOn) {
-        const remain = game.fireStart + FIRE_DURATION - game.t;
+        const remain = game.fireStart + stats.fireDuration - game.t;
         if (remain <= 0) turnOff();
-        else K.flames.target = Math.min(1, remain / FIRE_FADE);
+        else K.flames.target = Math.min(1, remain / CONFIG.FIRE_FADE);
       }
-      // TICK_INTERVAL 마다 각 알이 POP_CHANCE_PER_TICK 확률로 터진다 (불이 켜져 있을 때만)
+      // TICK_INTERVAL 마다 각 알이 stats.popChance 확률로 터진다 (불이 켜져 있을 때만)
       if (game.fireOn && game.t >= game.nextTick) {
-        game.nextTick += TICK_INTERVAL;
+        game.nextTick += CONFIG.TICK_INTERVAL;
         for (let i = 0; i < N; i++) {
-          if (corn.state[i] === ST.KERNEL && !game.sched[i] && !corn.dud[i] && Math.random() < POP_CHANCE_PER_TICK) {
+          if (corn.state[i] === ST.KERNEL && !game.sched[i] && !corn.dud[i] && Math.random() < stats.popChance) {
             schedule(i, game.t, 0, game.chainSize.length);
             game.chainSize.push(0);
           }
@@ -647,6 +983,8 @@ function frame(now) {
   }
 
   updateLighterKnob(dt);
+  updateUpgradeAnims(realDt);
+  updatePayout(realDt);
   updateFlames(K.flames, dt, game.realT);
   corn.step(dt, game.fireOn && game.t > game.heatStart - 1);
   if (game.scorchT >= 0) {
@@ -670,10 +1008,13 @@ function frame(now) {
   composer.render();
 }
 
+// 저장된 업그레이드를 장면에 반영
+applyUpgrades();
+
 // 셰이더를 미리 컴파일한 뒤 로딩 화면을 걷는다
 renderer.compile(scene, camera);
 document.getElementById('loading').classList.add('hide');
 requestAnimationFrame(frame);
 
 // 디버그 핸들
-window.__game = { game, corn, sfx, K, showResult };
+window.__game = { game, corn, sfx, K, showResult, save, stats, CONFIG, applyUpgrades, setWallet };

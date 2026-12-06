@@ -15,8 +15,8 @@ export const COLORS = {
   bowl: 0x8a5a3c,
 };
 
-// 프라이팬 치수 (물리 시뮬레이션과 공유)
-export const PAN = {
+// 프라이팬 기본 치수 (모델링용, 크기 1 기준)
+const PAN_BASE = {
   x: 0, z: 0,
   grateTop: 0.18,
   floor: 0.26,        // 팬 안쪽 바닥 높이
@@ -24,6 +24,24 @@ export const PAN = {
   innerRimR: 1.14,    // 테두리 안쪽 반지름
   rimY: 0.64,
 };
+// 현재 팬의 실제 치수 (물리 시뮬레이션과 공유, 팬 업그레이드 때 setPanSize 로 바뀐다)
+export const PAN = { ...PAN_BASE, scale: 1, depth: 1 };
+
+// 팬 크기 적용: scale 은 지름 배율, depth 는 높이 배율. 바닥은 항상 받침살 위에 놓인다.
+export function setPanSize(pan, scale, depth) {
+  const B = PAN_BASE;
+  pan.scale.set(scale, depth, scale);
+  // 손잡이는 팬만큼 길어지지 않게 되돌린다
+  const h = pan.userData.handle;
+  if (h) h.scale.set(Math.pow(scale, -0.6), Math.pow(depth, -0.6), Math.pow(scale, -0.4));
+  pan.position.y = B.grateTop * (1 - depth);
+  PAN.scale = scale;
+  PAN.depth = depth;
+  PAN.floor = B.grateTop + (B.floor - B.grateTop) * depth;
+  PAN.rimY = B.grateTop + (B.rimY - B.grateTop) * depth;
+  PAN.innerBottomR = B.innerBottomR * scale;
+  PAN.innerRimR = B.innerRimR * scale;
+}
 export function panInnerRadius(y) {
   const t = THREE.MathUtils.clamp((y - PAN.floor) / (PAN.rimY - PAN.floor), 0, 1);
   return PAN.innerBottomR + (PAN.innerRimR - PAN.innerBottomR) * t;
@@ -94,7 +112,7 @@ function lathe(points, seg = 40) {
 
 function makePan() {
   const g = new THREE.Group();
-  const P = PAN;
+  const P = PAN_BASE;
   // 바깥 → 테두리 → 안쪽 순서의 닫힌 단면
   const body = lathe([
     [0.0, P.grateTop], [0.7, P.grateTop], [0.84, P.grateTop + 0.01], [0.9, P.grateTop + 0.05],
@@ -104,8 +122,10 @@ function makePan() {
   ], 48);
   const pan = toonMesh(body, COLORS.pan, { outline: 0.018, matOpts: { side: THREE.DoubleSide } });
   g.add(pan);
+  g.userData.bodyMat = pan.material;
   // 안쪽 바닥은 살짝 밝게 (기름 먹은 느낌)
   const floor = new THREE.Mesh(new THREE.CircleGeometry(P.innerBottomR - 0.06, 40), toon(0x56504b));
+  g.userData.floorMat = floor.material;
   floor.rotation.x = -Math.PI / 2;
   floor.position.y = P.floor + 0.002;
   floor.receiveShadow = true;
@@ -126,6 +146,7 @@ function makePan() {
   hp.add(handle);
   hp.rotation.y = 0.12; // 손잡이가 왼쪽(살짝 앞)을 향하게
   g.add(hp);
+  g.userData.handle = handle;
   g.position.set(P.x, 0, P.z);
   return g;
 }
@@ -203,6 +224,82 @@ function makeLighter() {
   return g;
 }
 
+// ---------- 점화 도구 (불 업그레이드 단계별) ----------
+// 0 성냥 · 1 라이터 · 2 토치 · 3 가스버너 · 4 화염방사기. userData.tip 은 불꽃이 튀는 끝.
+export function makeIgniter(level) {
+  if (level === 1) return makeLighter();
+  const g = new THREE.Group();
+  const cyl = (r, len, color, outline = 0.012) => {
+    const m = toonMesh(lathe([[0, -len / 2], [r * 0.9, -len / 2], [r, -len / 2 + r * 0.15], [r, len / 2 - r * 0.15], [r * 0.9, len / 2], [0, len / 2]], 20), color, { outline });
+    m.rotation.z = Math.PI / 2; // 눕혀서 x 축 방향으로
+    return m;
+  };
+  if (level === 0) {
+    // 성냥갑 + 성냥 한 개비
+    const box = toonMesh(rbox(0.5, 0.13, 0.34, 0.04), 0xd8c39a, { outline: 0.012 });
+    box.position.y = 0.065;
+    const strip = toonMesh(rbox(0.52, 0.06, 0.36, 0.02, 2), 0x8b4a3a, { outline: 0 });
+    strip.position.y = 0.06;
+    const stick = toonMesh(rbox(0.55, 0.035, 0.035, 0.012, 2), 0xe8d6b0, { outline: 0.008 });
+    stick.position.set(0.12, 0.15, 0.06);
+    stick.rotation.y = -0.25;
+    const head = toonMesh(new THREE.SphereGeometry(0.04, 10, 8), 0xb5473a, { outline: 0.008 });
+    head.scale.set(1.3, 1, 1);
+    head.position.set(0.38, 0.15, 0.13);
+    g.add(box, strip, stick, head);
+    g.userData.tip = new THREE.Vector3(0.4, 0.16, 0.13);
+  } else if (level === 2) {
+    // 주방용 토치: 가스캔 + 노즐
+    const can = cyl(0.14, 0.5, 0x5f7f99);
+    can.position.set(-0.12, 0.14, 0);
+    const head = toonMesh(rbox(0.26, 0.22, 0.2, 0.06), 0x3d3a38, { outline: 0.012 });
+    head.position.set(0.24, 0.15, 0);
+    const nozzle = cyl(0.045, 0.24, 0xc4c2bb, 0.008);
+    nozzle.position.set(0.47, 0.18, 0);
+    const trig = toonMesh(rbox(0.06, 0.12, 0.08, 0.02, 2), 0xb5574a, { outline: 0.008 });
+    trig.position.set(0.22, 0.29, 0);
+    g.add(can, head, nozzle, trig);
+    g.userData.tip = new THREE.Vector3(0.6, 0.18, 0);
+  } else if (level === 3) {
+    // 가스버너: 큰 주황 가스통 + 밸브 + 긴 노즐
+    const can = cyl(0.19, 0.62, 0xd98b48);
+    can.position.set(-0.2, 0.19, 0);
+    const band = cyl(0.195, 0.1, 0xefe3c8, 0.008);
+    band.position.set(-0.2, 0.19, 0);
+    const valve = toonMesh(rbox(0.16, 0.2, 0.2, 0.05), 0xb89a52, { outline: 0.012 });
+    valve.position.set(0.19, 0.19, 0);
+    const knob = toonMesh(new THREE.CylinderGeometry(0.07, 0.07, 0.06, 14), 0x3d3a38, { outline: 0.008 });
+    knob.position.set(0.19, 0.32, 0);
+    const pipe = cyl(0.04, 0.5, 0xc4c2bb, 0.008);
+    pipe.position.set(0.5, 0.22, 0);
+    const cup = toonMesh(lathe([[0.04, 0], [0.07, 0.12], [0.065, 0.14], [0.035, 0.02]], 14), 0x8d8a83, { outline: 0.008, matOpts: { side: THREE.DoubleSide } });
+    cup.rotation.z = -Math.PI / 2;
+    cup.position.set(0.74, 0.22, 0);
+    g.add(can, band, valve, knob, pipe, cup);
+    g.userData.tip = new THREE.Vector3(0.88, 0.22, 0);
+  } else {
+    // 화염방사기(장난감 느낌): 연료통 두 개 + 손잡이 + 긴 총열
+    const t1 = cyl(0.16, 0.7, 0xb0594a);
+    t1.position.set(-0.3, 0.16, -0.17);
+    const t2 = cyl(0.16, 0.7, 0xb0594a);
+    t2.position.set(-0.3, 0.16, 0.17);
+    const strap = toonMesh(rbox(0.12, 0.36, 0.7, 0.04), 0x6b5848, { outline: 0.01 });
+    strap.position.set(-0.3, 0.2, 0);
+    const body = toonMesh(rbox(0.5, 0.18, 0.16, 0.06), 0x4a4542, { outline: 0.012 });
+    body.position.set(0.25, 0.2, 0);
+    const grip = toonMesh(rbox(0.09, 0.2, 0.1, 0.03, 2), 0x2f2926, { outline: 0.01 });
+    grip.position.set(0.2, 0.08, 0);
+    grip.rotation.z = -0.3;
+    const barrel = cyl(0.06, 0.7, 0x9a978f, 0.01);
+    barrel.position.set(0.8, 0.22, 0);
+    const muzzle = cyl(0.085, 0.1, 0x3d3a38, 0.01);
+    muzzle.position.set(1.15, 0.22, 0);
+    g.add(t1, t2, strap, body, grip, barrel, muzzle);
+    g.userData.tip = new THREE.Vector3(1.22, 0.22, 0);
+  }
+  return g;
+}
+
 export function makeBag() {
   const g = new THREE.Group();
   const H = 1.3;
@@ -257,10 +354,10 @@ function makeFlames() {
     cones.push({ o, inn, phase: Math.random() * 10, speed: 9 + Math.random() * 6 });
   }
   // 팬 주변으로 새어 나오는 푸른 빛
-  const glowTex = radialTexture('rgba(120,170,255,1)', 'rgba(60,110,255,0)');
+  const glowTex = radialTexture('rgba(255,255,255,1)', 'rgba(255,255,255,0)');
   const glow = new THREE.Mesh(
     new THREE.PlaneGeometry(3.6, 3.6),
-    new THREE.MeshBasicMaterial({ map: glowTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.5 }),
+    new THREE.MeshBasicMaterial({ map: glowTex, color: 0x7aa8ff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.5 }),
   );
   glow.rotation.x = -Math.PI / 2;
   glow.position.y = 0.02;
@@ -281,6 +378,15 @@ export function radialTexture(inner, outer, size = 128) {
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
+}
+
+// 불 업그레이드: 불꽃 색과 크기. size 는 바깥으로 뻗는 정도, height 는 높이 배율
+export function styleFlames(f, style, panScale) {
+  f.outerMat.color.set(style.outer);
+  f.innerMat.color.set(style.inner);
+  f.glow.material.color.set(style.glow);
+  const r = panScale * style.size;
+  f.group.scale.set(r, style.height, r);
 }
 
 export function updateFlames(f, dt, t) {
