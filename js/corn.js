@@ -5,7 +5,7 @@ import { toon, instancedToon } from './toon.js';
 import { PAN, panInnerRadius } from './kitchen.js';
 
 export const N = 250; // 최대 알 개수 (가장 큰 팬 기준). 실제 개수는 팬 단계에 따라 쏟는 양으로 정해진다
-export const ST = { NONE: 0, KERNEL: 1, POP: 3, COLLECT: 4 };
+export const ST = { NONE: 0, KERNEL: 1, POP: 3, COLLECT: 4, HELD: 5 }; // HELD: 앵무새가 부리로 집은 알 (물리 없음)
 
 const G = -14;           // 중력 (보기 좋게 조정한 값)
 const KERNEL_R = 0.05;
@@ -82,6 +82,7 @@ export class Corn {
     this.size = new Float32Array(N);
     this.shake = new Float32Array(N);
     this.swell = new Float32Array(N).fill(1); // 터지기 직전 부풀기 배율 (알)
+    this.heldScale = new Float32Array(N).fill(1); // 앵무새가 던질 때 작아지는 배율
     this.grade = new Int8Array(N);
     this.dud = new Uint8Array(N);        // 1 이면 절대 터지지 않는 불발 알
     this.sleep = new Uint8Array(N);      // 1 이면 잠든 상태: 위치·회전 고정, 물리 계산 제외
@@ -120,6 +121,7 @@ export class Corn {
     this.state.fill(ST.NONE);
     this.shake.fill(0);
     this.swell.fill(1);
+    this.heldScale.fill(1);
     this.grade.fill(-1);
     this.dud.fill(0);
     this.sleep.fill(0);
@@ -236,7 +238,7 @@ export class Corn {
       c.to.copy(target).add(this._v.set((Math.random() - 0.5) * 0.5, 0.25 + Math.random() * 0.2, (Math.random() - 0.5) * 0.5));
       c.delay = k * stagger + Math.random() * 0.15;
       c.t = 0;
-      c.kernel = this.state[i] === ST.KERNEL;
+      c.kernel = this.state[i] === ST.KERNEL || this.state[i] === ST.HELD;
       this.state[i] = ST.COLLECT;
       k++;
     }
@@ -409,12 +411,13 @@ export class Corn {
       const st = this.state[i];
       const o = i * 3;
       v.set(this.pos[o], this.pos[o + 1], this.pos[o + 2]);
-      if (st === ST.KERNEL || (st === ST.COLLECT && this.collect[i].kernel)) {
+      if (st === ST.KERNEL || st === ST.HELD || (st === ST.COLLECT && this.collect[i].kernel)) {
         if (this.shake[i] > 0) {
           const a = this.shake[i];
           v.x += (Math.random() - 0.5) * a; v.y += Math.random() * a * 0.6; v.z += (Math.random() - 0.5) * a;
         }
         let sc = 1;
+        if (st === ST.HELD) sc = this.heldScale ? this.heldScale[i] : 1;
         if (st === ST.COLLECT) sc = 1 - THREE.MathUtils.clamp((this.collect[i].t - this.collect[i].delay - 0.4) / 0.15, 0, 1);
         s.set(KERNEL_R, KERNEL_R, KERNEL_R).multiplyScalar(sc * this.swell[i]);
         m.compose(v, this.quat[i], s);

@@ -1,4 +1,4 @@
-// 팝콘 게임 프로토타입: 렌더러, 게임 흐름, UI
+// 팝콘 게임 프로토타입: 렌더러, 게임 흐름, UI, 스토리
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -8,6 +8,67 @@ import { buildKitchen, makeBag, updateFlames, styleFlames, setPanSize, makeIgnit
 import { Corn, N, ST } from './corn.js';
 import { Sfx } from './audio.js';
 import { Sparkles, GlowPool, Beams } from './fx.js';
+import { makeParrot, ParrotRig } from './parrot.js';
+import { makeWindow, makeCupboard, Bubble, Sequence } from './story.js';
+
+// ================= 대사: 꼬꼬마 3세(국왕)와 꼬꼬마 4세(상점 주인)의 말은 전부 여기 =================
+// 배열이면 그중 하나를 랜덤으로 고른다. 말투: 거만하고 뻔뻔한 반말 + 가끔 "~하노라/~이니라".
+export const STORY_TEXT = {
+  // 오프닝 (처음 실행할 때만)
+  intro: [
+    '흠흠. 놀라지 마라, 인간.',
+    '나는 팝콘 행성의 국왕, 꼬꼬마 3세이니라.',
+    '우리 행성은 전부 팝콘이었지. 맛있었다. 그래서 다 먹었다.',
+    '…그래서 지금 노숙 중이다.',
+    '너는 오늘부터 행성 재건 노동자다. 거부권은 없다.',
+  ],
+  introWork: '자, 일해라. 시급은 해바라기씨다.',
+  introButton: '어… 네…',
+
+  // 튜토리얼 (첫 3판)
+  tutorial: {
+    round1Start: '불을 켜라. 불은 아느냐? 뜨거운 거다.',
+    round1End: '옆에 붙은 놈들은 같이 터진다. 우리 백성들은 의리가 있지.',
+    round2End: '씨앗으로 장비를 사라. 상점 주인은 내 동생인데 사기꾼이다. 조심해라.',
+    firstRare: '오오! 저건 내 사촌 꼬순이다! …팝콘이 됐군.',
+  },
+  newResident: ['새 백성이 등록되었노라.', '오오, 너도 팝콘이 됐구나.'],
+
+  // 판 종료 막말 평가 (해당하는 것 중 랜덤)
+  roast: {
+    plain: ['평범하군. 너처럼.', '이걸로는 행성 화장실도 못 짓는다.'],   // 일반 팝콘이 절반 이상
+    duds: ['이 썩은 알들은 뭐냐.'],                                     // 불발 알 5개 이상 → 창밖으로 던짐
+    chain: ['제법이군. 기사 작위를 주마. 농담이다.'],                     // 최장 연쇄 10 이상
+    epic: ['흐흑… 우리 백성이 돌아왔다…'],                               // 에픽 이상
+    myth: ['엄마아아아!!!'],                                            // 신화 = 앵무새 엄마
+    none: ['…하나도 안 터졌다. 해고다. 농담이다. 노동자는 해고도 안 된다.'],
+    other: ['흠. 나쁘지 않군. 좋지도 않고.', '계속 해라. 나는 감독하겠노라.'],
+  },
+
+  // 상점 주인 꼬꼬마 4세
+  shop: {
+    greet: ['어서 와라. 형님이 보냈냐?', '구경은 공짜다. 숨 쉬는 건 유료다.'],
+    buy: ['현명한 선택이군. 환불은 없다.', '그건 원래 반값이었다. 농담이다. 아니 진짜다.'],
+    poor: ['씨앗이 모자라군. 외상은 안 된다.'],
+    bagFull: ['팬이 꽉 찼다. 팬부터 키워라.'],
+  },
+
+  // 엔딩 (해바라기씨 50,000)
+  ending: {
+    back: '됐다! 행성이 돌아왔다! …근데 배고프다.',
+    again: '…다시 일해라.',
+  },
+
+  // 왕실 주민등록부: 등급별로 환생한 주민 (일반, 버터, 레어, 에픽, 전설, 신화)
+  residents: ['평민 팝콘들', '버터 장수 버터씨', '사촌 꼬순이', '재상 꼬장군', '기사 바삭경', '국왕의 엄마'],
+  unknownResident: '???',
+  freshStamp: '등록!',
+
+  rebuild: (p) => `팝콘 행성 재건율 ${p}%`,
+  rebuildDone: '팝콘 행성 재건 완료! (반쪽)',
+  resetConfirm: '해바라기씨, 장비, 주민등록부를 모두 지우고 처음부터 할까요? (인트로도 다시 나와요)',
+};
+const pick = (v) => (Array.isArray(v) ? v[Math.floor(Math.random() * v.length)] : v);
 
 // ================= 밸런스 설정: 숫자만 바꿔서 조절 =================
 export const CONFIG = {
@@ -15,6 +76,15 @@ export const CONFIG = {
   FIRE_DURATION: 8,           // 불이 켜져 있는 시간(초)
   FIRE_FADE: 1.5,             // 마지막에 불꽃이 줄어드는 시간(초)
   DUD_CHANCE: 0.15,           // 쏟을 때 알이 불발 알이 될 확률
+  START_KERNELS: 12,          // 처음 쏟는 옥수수알 개수 (옥수수 봉지 구매로 늘어난다)
+  GOAL_SEEDS: 50000,          // 이만큼 모으면 행성 재건 완료 (지금까지 번 해바라기씨 합계 기준)
+
+  // 튜토리얼 (첫 3판)
+  TUTORIAL_KERNELS: 12,       // 1판 옥수수알
+  TUTORIAL_MIN_CHAIN: 3,      // 1판 첫 연쇄는 최소 이만큼 보장
+  DUD_ROAST_MIN: 5,           // 불발 알이 이 이상이면 "썩은 알" 막말 + 던지기
+  DUD_THROW_MAX: 5,           // 한 번에 던지는 최대 개수
+  CHAIN_ROAST_MIN: 10,        // 최장 연쇄 이 이상이면 기사 작위 막말
 
   // 연쇄: 대기열 + 박자 + 펜타토닉 (CLAUDE.md 참고)
   IGNITE_INTERVAL: 2.5,       // 불이 켜져 있는 동안 이 간격마다 알 1개가 자연 점화
@@ -42,14 +112,17 @@ export const CONFIG = {
   NOTE_OCTAVES: 3,            // 시작 음에서 이만큼 올라가면 (C7) 맨 위 두 음을 번갈아 낸다
   COMBO_MILESTONES: [10, 25, 50, 100],
 
-  // 등급별 코인: 일반, 버터, 레어, 에픽, 전설, 신화
+  // 등급별 해바라기씨: 일반, 버터, 레어, 에픽, 전설, 신화
   COINS: [1, 3, 15, 60, 400, 5000],
+
+  // 옥수수 봉지: 살 때마다 쏟는 알 +6, 가격은 15부터 ×1.35. 현재 팬 최대 수용량까지만.
+  bag: { label: '옥수수 봉지', perBuy: 6, basePrice: 15, priceMult: 1.35 },
 
   // 업그레이드. prices[i] 는 i 단계 → i+1 단계 가격
   upgrades: {
     fire: {
       label: '불',
-      names: ['성냥', '라이터', '토치', '가스버너', '화염방사기'],
+      names: ['성냥', '라이터', '토치', '화염방사기', '작은 태양'],
       prices: [20, 80, 300, 1200],
       durationPerLevel: 2,       // 단계마다 FIRE_DURATION +2초
       ignitePerLevel: 0.3,       // 단계마다 IGNITE_INTERVAL -0.3초
@@ -60,21 +133,21 @@ export const CONFIG = {
         { outer: 0xe9a548, inner: 0xffe4a3, glow: 0xffb860, size: 1.0, height: 0.9 },
         { outer: 0x3f74e0, inner: 0xa9d0ff, glow: 0x7aa8ff, size: 1.05, height: 1.0 },
         { outer: 0x2f66f2, inner: 0xc6e2ff, glow: 0x5a9cff, size: 1.13, height: 1.18 },
-        { outer: 0x7a4cf0, inner: 0xf0c8ff, glow: 0xb080ff, size: 1.24, height: 1.4 },
+        { outer: 0xf2a23a, inner: 0xfff1b0, glow: 0xffc860, size: 1.24, height: 1.4 },
       ],
     },
     pan: {
       label: '팬',
-      names: ['작은 팬', '보통 팬', '큰 팬', '웍', '가마솥'],
+      names: ['소꿉놀이 팬', '평범한 팬', '큰 팬', '웍', '행성 크기 가마솥'],
       prices: [30, 120, 450, 1800],
-      kernels: [60, 90, 130, 180, 250],    // 옥수수알 개수 (최대 250)
+      capacity: [30, 60, 100, 160, 250],   // 최대 수용 개수 (실제로 쏟는 양은 옥수수 봉지로 늘린다)
       scale: [0.86, 1.0, 1.14, 1.28, 1.42], // 팬 지름 배율
       depth: [0.92, 1.0, 1.08, 1.3, 1.6],   // 팬 깊이 배율
       color: [0x4a4440, 0x4a4440, 0x47413d, 0x3c3836, 0x2f2c2b],
     },
     corn: {
       label: '옥수수 품종',
-      names: ['일반', '국산', '유기농', '황금 옥수수'],
+      names: ['마트 옥수수', '수상한 옥수수', '방사능 아님 옥수수', '왕실 전용 옥수수'],
       prices: [50, 250, 1000],
       dudPerLevel: 0.03,      // 단계마다 DUD_CHANCE -0.03
       rareMultPerLevel: 1.2,  // 단계마다 레어 이상 확률 ×1.2
@@ -125,7 +198,9 @@ function roll() {
 }
 
 // ---------------- 저장 / 업그레이드 단계 ----------------
-const save = { coins: 0, fire: 0, pan: 0, corn: 0 };
+// coins: 지금 가진 해바라기씨, earned: 지금까지 번 합계(재건율), rounds: 끝낸 판 수,
+// introSeen: 오프닝 봤는지, reg: 주민등록부(등급별 0/1), regIntro: 등록부 첫 소개 했는지, ended: 엔딩 봤는지
+const save = { coins: 0, fire: 0, pan: 0, corn: 0, bags: 0, earned: 0, rounds: 0, introSeen: false, reg: [0, 0, 0, 0, 0, 0], regIntro: false, ended: false };
 const UP = CONFIG.upgrades;
 const maxLevel = (key) => UP[key].names.length - 1;
 
@@ -133,10 +208,18 @@ function loadSave() {
   try {
     const d = JSON.parse(localStorage.getItem(CONFIG.SAVE_KEY) || 'null');
     if (d && typeof d === 'object') {
-      save.coins = Math.max(0, Math.floor(Number(d.coins) || 0));
+      const int = (v) => Math.max(0, Math.floor(Number(v) || 0));
+      save.coins = int(d.coins);
       for (const k of ['fire', 'pan', 'corn']) {
-        save[k] = THREE.MathUtils.clamp(Math.floor(Number(d[k]) || 0), 0, maxLevel(k));
+        save[k] = THREE.MathUtils.clamp(int(d[k]), 0, maxLevel(k));
       }
+      save.bags = int(d.bags);
+      save.earned = d.earned == null ? save.coins : int(d.earned);
+      save.rounds = int(d.rounds);
+      save.introSeen = !!d.introSeen;
+      save.regIntro = !!d.regIntro;
+      save.ended = !!d.ended;
+      if (Array.isArray(d.reg)) save.reg = save.reg.map((_, k) => (d.reg[k] ? 1 : 0));
     }
   } catch (e) {
     console.warn('저장 불러오기 실패', e);
@@ -152,13 +235,17 @@ function writeSave() {
 
 // 업그레이드 단계를 반영한 실제 수치
 const igniteInterval = (lv) => Math.max(UP.fire.igniteMin, CONFIG.IGNITE_INTERVAL - UP.fire.ignitePerLevel * lv);
+const panCapacity = (lv = save.pan) => Math.min(N, UP.pan.capacity[lv]);
+const bagKernels = (bags = save.bags) => CONFIG.START_KERNELS + CONFIG.bag.perBuy * bags;
+const bagPrice = () => Math.round(CONFIG.bag.basePrice * Math.pow(CONFIG.bag.priceMult, save.bags));
+const bagFull = () => bagKernels() >= panCapacity();
 const stats = {};
 function computeStats() {
   stats.fireDuration = CONFIG.FIRE_DURATION + UP.fire.durationPerLevel * save.fire;
   stats.igniteInterval = igniteInterval(save.fire);
   stats.dudChance = Math.max(0, CONFIG.DUD_CHANCE - UP.corn.dudPerLevel * save.corn);
   stats.rareMult = Math.pow(UP.corn.rareMultPerLevel, save.corn);
-  stats.kernels = Math.min(N, UP.pan.kernels[save.pan]);
+  stats.kernels = Math.min(panCapacity(), bagKernels());
 }
 loadSave();
 computeStats();
@@ -181,6 +268,11 @@ const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 100);
 const camTarget = new THREE.Vector3(0.1, 0.3, -0.2);
 const camBase = new THREE.Vector3();
 const CAM_ANGLE = THREE.MathUtils.degToRad(65);
+const LIFT_TARGET = new THREE.Vector3(-2.6, 1.55, -3.3);
+const LIFT_DIR = new THREE.Vector3(0.22, 0.36, 0.91).normalize();
+const liftPos = new THREE.Vector3();
+const camPos = new THREE.Vector3();
+const camLook = new THREE.Vector3();
 
 // 조명
 const hemi = new THREE.HemisphereLight(0xffd6a6, 0x7a5236, 1.5);
@@ -214,6 +306,35 @@ const glows = new GlowPool(scene, 96);
 const beams = new Beams(scene);
 const sfx = new Sfx();
 
+// ---------------- 스토리 소품: 꼬꼬마 3세, 창문, 찬장 ----------------
+const PARROT_HOME = new THREE.Vector3(-3.9, 0, -0.45); // 조리대 왼쪽, 그릇 옆
+const PARROT_HOME_YAW = 0.85;               // 팬 쪽을 보며 서 있는 방향
+const KING_SCALE = 1.25;
+const PARROT_PERCH = new THREE.Vector3(-2.25, 1.08, -3.12); // 엔딩: 찬장 위
+const king = makeParrot({ crown: true });
+king.position.copy(PARROT_HOME);
+king.rotation.y = PARROT_HOME_YAW;
+king.scale.setScalar(KING_SCALE);
+scene.add(king);
+const kingRig = new ParrotRig(king);
+kingRig.onCrown = () => sfx.ting(1);
+const win = makeWindow(scene);
+const cupboard = makeCupboard(scene);
+
+// 상점 주인 꼬꼬마 4세: 상점 메모 위쪽 칸에 따로 그린다 (같은 모델, 왕관 대신 선글라스)
+const keeperScene = new THREE.Scene();
+keeperScene.add(new THREE.HemisphereLight(0xffe2bd, 0x7a5236, 1.9));
+const keeperSun = new THREE.DirectionalLight(0xffe3bf, 2.2);
+keeperSun.position.set(-2, 4, 5);
+keeperScene.add(keeperSun);
+const keeper = makeParrot({ crown: false, glasses: true });
+keeper.rotation.y = 0.35;
+keeperScene.add(keeper);
+const keeperRig = new ParrotRig(keeper);
+const keeperCam = new THREE.PerspectiveCamera(26, 1, 0.1, 20);
+keeperCam.position.set(0.15, 1.05, 3.3);
+keeperCam.lookAt(0, 0.82, 0);
+
 // 포스트 프로세싱: 아주 약한 bloom
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
@@ -236,6 +357,9 @@ function resize() {
   camera.position.copy(camBase);
   camera.lookAt(camTarget);
   camera.updateProjectionMatrix();
+  // 창문을 올려다보는 시점 (인트로/엔딩): 창문과 조리대 왼쪽이 다 보이게 거리를 맞춘다
+  const liftDist = Math.max(7.4, 2.3 / (vHalf * camera.aspect), 2.4 / vHalf);
+  liftPos.copy(LIFT_TARGET).addScaledVector(LIFT_DIR, liftDist);
 }
 window.addEventListener('resize', resize);
 window.addEventListener('orientationchange', () => setTimeout(resize, 200));
@@ -251,6 +375,9 @@ const ui = {
   wallet: $('wallet'), walletNum: $('walletNum'), rCoins: $('resultCoins'),
   shopBtn: $('shopBtn'), shop: $('shop'), shopList: $('shopList'), shopCoins: $('shopCoins'),
   shopClose: $('shopClose'), resetSave: $('resetSave'),
+  bottom: $('bottom'), bubble: $('bubble'), keeperBubble: $('keeperBubble'), keeperSlot: $('keeperSlot'),
+  rebuild: $('rebuild'), rebuildText: $('rebuildText'), rebuildFill: $('rebuildFill'),
+  regBtn: $('regBtn'), registry: $('registry'), regList: $('regList'), regClose: $('regClose'),
 };
 function setFire(text, enabled) {
   ui.fire.textContent = text;
@@ -286,6 +413,7 @@ function finishPayout() {
   ui.rCoins.textContent = '+' + fmt(payout.earned);
   setWallet(payout.before + payout.earned, true);
   payout = null;
+  updateRebuild();
 }
 function setRow(k, n) {
   const c = ui.list.querySelector(`.cnt[data-k="${k}"]`);
@@ -326,7 +454,11 @@ function updatePayout(dt) {
     // 지갑으로 옮겨 담기
     const f = Math.min(1, P.t / 0.8);
     setWallet(P.before + P.earned * (1 - Math.pow(1 - f, 2)));
-    if (f >= 1) finishPayout();
+    if (f >= 1) {
+      finishPayout();
+      // 해바라기씨 50,000 달성: 정산이 끝나면 엔딩
+      if (game.endingPending) setTimeout(() => { if (game.endingPending && game.state === 'result' && !game.cine) startEnding(); }, 700);
+    }
   }
 }
 
@@ -346,16 +478,30 @@ function effectText(key, from, to) {
       : `불 ${d(from)}초 → ${d(to)}초 · 점화 ${c(from)}초 → ${c(to)}초마다`;
   }
   if (key === 'pan') {
-    return to == null ? `옥수수 ${U.kernels[from]}알` : `옥수수 ${U.kernels[from]}알 → ${U.kernels[to]}알 · 팬이 더 커져요`;
+    return to == null ? `최대 ${U.capacity[from]}알 담김` : `최대 ${U.capacity[from]}알 → ${U.capacity[to]}알 담김 · 팬이 더 커져요`;
   }
   const dud = (l) => Math.max(0, CONFIG.DUD_CHANCE - U.dudPerLevel * l);
   const m = (l) => Math.pow(U.rareMultPerLevel, l);
   return to == null ? `불발 ${pct(dud(from))} · 레어 이상 ×${m(from).toFixed(2)}`
     : `불발 ${pct(dud(from))} → ${pct(dud(to))} · 레어 이상 ×${m(from).toFixed(2)} → ×${m(to).toFixed(2)}`;
 }
+function bagRow() {
+  const B = CONFIG.bag, now = bagKernels(), cap = panCapacity();
+  if (bagFull()) {
+    return `<div class="item max" data-key="bag"><div class="head"><span class="iname">${B.label}</span><span class="pips">${now}알</span></div>
+      <div class="effect">쏟는 양 ${Math.min(now, cap)}알 · 팬이 꽉 찼어요 (최대 ${cap}알)</div>
+      <button class="buy" data-key="bag">팬이 꽉 참</button></div>`;
+  }
+  const price = bagPrice();
+  const poor = save.coins < price;
+  return `<div class="item ${poor ? 'poor' : ''}" data-key="bag">
+    <div class="head"><span class="iname">${B.label}</span><span class="pips">${now}알</span></div>
+    <div class="effect">쏟는 옥수수알 ${now}알 → ${Math.min(cap, now + B.perBuy)}알 (팬 최대 ${cap}알)</div>
+    <button class="buy" data-key="bag"><span class="coin"></span>${fmt(price)}</button></div>`;
+}
 function renderShop() {
   ui.shopCoins.textContent = fmt(save.coins);
-  ui.shopList.innerHTML = ['fire', 'pan', 'corn'].map((key) => {
+  ui.shopList.innerHTML = bagRow() + ['fire', 'pan', 'corn'].map((key) => {
     const U = UP[key], lv = save[key], max = maxLevel(key);
     if (lv >= max) {
       return `<div class="item max"><div class="head"><span class="iname">${U.label}</span><span class="pips">${pips(lv, max)}</span></div>
@@ -376,21 +522,31 @@ function openShop() {
   renderShop();
   ui.result.classList.remove('show');
   ui.shop.classList.add('show');
+  ui.shopBtn.classList.remove('glow');
+  kingBubble.clear();
+  game.keeperIn = 0;
+  keeperSay(STORY_TEXT.shop.greet);
   sfx.paper();
 }
 function closeShop() {
   ui.shop.classList.remove('show');
   ui.result.classList.add('show');
+  keeperBubble.clear();
   sfx.paper();
 }
+function shakeRow(key) {
+  const row = ui.shopList.querySelector(`.item[data-key="${key}"]`);
+  if (row) { row.classList.remove('shake'); void row.offsetWidth; row.classList.add('shake'); }
+}
 function buy(key) {
+  if (key === 'bag') return buyBag();
   const U = UP[key], lv = save[key];
   if (lv >= maxLevel(key)) return;
   const price = U.prices[lv];
-  const row = ui.shopList.querySelector(`.item[data-key="${key}"]`);
   if (save.coins < price) {
     sfx.nope();
-    if (row) { row.classList.remove('shake'); void row.offsetWidth; row.classList.add('shake'); }
+    shakeRow(key);
+    keeperSay(STORY_TEXT.shop.poor);
     return;
   }
   save.coins -= price;
@@ -401,6 +557,31 @@ function buy(key) {
   sfx.buy();
   applyUpgrades(key);
   renderShop();
+  keeperSay(STORY_TEXT.shop.buy);
+}
+function buyBag() {
+  if (bagFull()) {
+    sfx.nope();
+    shakeRow('bag');
+    keeperSay(STORY_TEXT.shop.bagFull);
+    return;
+  }
+  const price = bagPrice();
+  if (save.coins < price) {
+    sfx.nope();
+    shakeRow('bag');
+    keeperSay(STORY_TEXT.shop.poor);
+    return;
+  }
+  save.coins -= price;
+  save.bags++;
+  writeSave();
+  computeStats();
+  setWallet(save.coins, true);
+  sfx.buy();
+  sfx.rustle();
+  renderShop();
+  keeperSay(STORY_TEXT.shop.buy);
 }
 
 // 업그레이드 단계를 장면에 반영. changed 를 주면 그 물건만 연출과 함께 바뀐다.
@@ -489,22 +670,28 @@ document.addEventListener('touchend', (e) => {
 ui.start.addEventListener('click', () => {
   sfx.unlock();
   ui.intro.classList.remove('show');
-  setTimeout(startRound, 350);
+  if (!save.introSeen) setTimeout(playIntro, 350);
+  else setTimeout(startRound, 350);
 });
 ui.fire.addEventListener('click', () => {
   sfx.unlock();
+  if (game.state === 'story' && game.introWaiting) { game.introWaiting = false; return; }
   if (game.state === 'ready') lightFire();
 });
 ui.again.addEventListener('click', () => {
   sfx.unlock();
-  if (game.state !== 'result') return;
+  if (game.state !== 'result' || game.cine) return;
+  if (game.endingPending) { finishPayout(); startEnding(); return; }
   finishPayout();
   ui.result.classList.remove('show');
+  kingBubble.clear();
   clearPan();
 });
 ui.shopBtn.addEventListener('click', () => {
   sfx.unlock();
-  if (game.state === 'result') openShop();
+  if (game.state !== 'result' || game.cine) return;
+  if (game.endingPending) { finishPayout(); startEnding(); return; }
+  openShop();
 });
 ui.shopClose.addEventListener('click', () => { sfx.unlock(); closeShop(); });
 ui.shopList.addEventListener('click', (e) => {
@@ -513,14 +700,20 @@ ui.shopList.addEventListener('click', (e) => {
 });
 ui.resetSave.addEventListener('click', () => {
   sfx.unlock();
-  if (!confirm('저장된 코인과 업그레이드를 모두 지우고 처음부터 할까요?')) return;
-  save.coins = 0; save.fire = 0; save.pan = 0; save.corn = 0;
-  try { localStorage.removeItem(CONFIG.SAVE_KEY); } catch (e) { /* 무시 */ }
-  writeSave();
-  computeStats();
-  setWallet(0, true);
-  applyUpgrades();
-  renderShop();
+  if (!confirm(STORY_TEXT.resetConfirm)) return;
+  try {
+    localStorage.removeItem(CONFIG.SAVE_KEY);
+    localStorage.removeItem(BEST_KEY);
+  } catch (e) { /* 무시 */ }
+  location.reload(); // 인트로부터 다시
+});
+ui.regBtn.addEventListener('click', () => { sfx.unlock(); openRegistry(-1, false); });
+ui.regClose.addEventListener('click', () => { sfx.unlock(); closeRegistry(); });
+
+// 화면 터치: 말풍선 넘기기 (버튼/메모 위 터치는 제외)
+window.addEventListener('pointerdown', (e) => {
+  if (e.target.closest('button, .memo')) return;
+  if (kingBubble.active) kingBubble.advance();
 });
 
 // ---------------- 게임 상태 ----------------
@@ -563,6 +756,19 @@ const game = {
   knobT: -1,
   knobDir: 1,
   ignited: false,
+  // 스토리
+  cine: null,          // 진행 중인 연출 (Sequence)
+  camLift: 0,          // 0: 평소 시점, 1: 창문을 올려다보는 시점
+  night: 0, nightTarget: 0,
+  introWaiting: false,
+  roundNo: 0,          // 이번 판 번호 (1부터)
+  tutChainDone: false, tutButter: false,
+  bagFrom: null,       // 이번 판 봉지가 날아오는 시작 위치 (인트로에서 굴러 나온 봉지)
+  doorT: -1,           // 찬장 문 닫힘 진행
+  endingPending: false,
+  spotParrot: false,
+  held: -1,            // 앵무새가 물고 있는 알
+  keeperIn: 1,
 };
 
 function setState(s) {
@@ -592,8 +798,16 @@ function resetRound() {
 function startRound() {
   resetRound();
   computeStats();
-  game.kernelCount = stats.kernels;
+  game.roundNo = save.rounds + 1;
+  game.tutChainDone = false;
+  game.tutButter = false;
+  game.kernelCount = game.roundNo === 1 ? CONFIG.TUTORIAL_KERNELS : stats.kernels;
+  if (!game.bagFrom) bag.scale.setScalar(1);
   bag.visible = true;
+  if (game.doorT < 0 && cupboard.userData.hinge.rotation.y !== 0) game.doorT = 0;
+  game.nightTarget = 0;
+  ui.bottom.classList.remove('hide');
+  ui.fire.classList.remove('plain');
   setState('pour');
   setFire('옥수수 붓는 중…', false);
 }
@@ -682,8 +896,14 @@ function prepareFront() {
     const i = game.chainQueue.shift();
     game.inQueue[i] = 0;
     if (corn.state[i] !== ST.KERNEL) continue;
-    const g = roll();
-    const bait = g === 0 && Math.random() < 0.03 / 0.7; // 전체의 약 3%
+    let g = roll();
+    let bait = g === 0 && Math.random() < 0.03 / 0.7; // 전체의 약 3%
+    // 튜토리얼 1판: 두 번째 팝콘은 버터로 보장, 낚시 없음
+    if (tutorialRound()) {
+      bait = false;
+      if (!game.tutButter && game.counts[1] === 0 && game.combo + 1 >= 2) g = 1;
+      if (g === 1) game.tutButter = true;
+    }
     let wait = beatInterval(game.combo + 1, game.chainQueue.length);
     if (g >= RARE || bait) {
       wait = Math.max(wait, 0.5);
@@ -793,7 +1013,29 @@ function popKernel(i, g, bait) {
       if (dx * dx + dy * dy + dz * dz < R2 && Math.random() < CONFIG.CHAIN_CHANCE) enqueue(j);
     }
   }
+  // 튜토리얼 1판: 첫 연쇄는 최소 TUTORIAL_MIN_CHAIN 까지 가장 가까운 알이 이어 받는다
+  if (tutorialRound() && !game.tutChainDone) {
+    if (n >= CONFIG.TUTORIAL_MIN_CHAIN) game.tutChainDone = true;
+    else if (!game.chainQueue.length) {
+      const j = nearestKernel(p);
+      if (j >= 0) enqueue(j); else game.tutChainDone = true;
+    }
+  }
+  // 왕실 주민등록부
+  registerResident(g);
   if (!game.chainQueue.length) endChain();
+}
+
+const tutorialRound = () => game.roundNo === 1;
+function nearestKernel(p) {
+  let best = -1, bd = Infinity;
+  for (let j = 0; j < N; j++) {
+    if (corn.state[j] !== ST.KERNEL || corn.dud[j] || game.inQueue[j]) continue;
+    const dx = corn.pos[j * 3] - p.x, dz = corn.pos[j * 3 + 2] - p.z;
+    const d = dx * dx + dz * dz;
+    if (d < bd) { bd = d; best = j; }
+  }
+  return best;
 }
 
 // 대기열이 비면 연쇄 끝: 기록 갱신, 마지막 박자 뒤 '퐁', 카메라 복귀
@@ -914,22 +1156,497 @@ function showResult() {
       + `<span class="cnt" data-k="${k}">0</span><span class="rate">×${CONFIG.COINS[k]}</span>`
       + `<b class="earn" data-k="${k}">0</b></li>`;
   }).join('');
-  // 코인 정산: 바로 저장하고, 화면에서는 촤라락 올라가게
+  // 해바라기씨 정산: 바로 저장하고, 화면에서는 촤라락 올라가게 (결과 메모가 뜰 때)
   const earned = game.counts.reduce((a, n, k) => a + n * CONFIG.COINS[k], 0);
-  const before = save.coins;
+  game.resultInfo = { before: save.coins, earned };
   save.coins += earned;
+  save.earned += earned;
+  save.rounds++;
   writeSave();
-  startPayout(before, earned);
+  game.endingPending = save.earned >= CONFIG.GOAL_SEEDS && !save.ended;
+  ui.rCoins.textContent = '+0';
   ui.rChain.textContent = game.maxChain;
   ui.rPopped.textContent = popped;
   ui.rDud.textContent = left;
   ui.rDudInfo.textContent = `불발 알 ${duds}개 · 시간 안에 못 터진 알 ${left - duds}개`;
   game.scorchT = 0; // 불발 알이 그을린 색으로 서서히 바뀐다
-  ui.result.classList.add('show');
   ui.shopBtn.disabled = false;
-  sfx.paper();
   setState('result');
   setFire('다 됐어요!', false);
+
+  // 꼬꼬마 3세의 한마디 (튜토리얼 대사 또는 막말 평가)
+  const R = resultReaction(popped, duds);
+  if (R.kind === 'myth') playMythCry(R.line);
+  else if (R.kind === 'duds') playDudThrow(R.line);
+  else {
+    revealResult();
+    kingSay(R.line, { hold: 4 });
+    if (R.shopHint) {
+      ui.shopBtn.classList.add('glow');
+      setTimeout(() => sfx.sparkleUi(), 400);
+    }
+  }
+}
+
+// 결과 메모를 띄우고 정산 시작
+function revealResult() {
+  ui.result.classList.add('show');
+  sfx.paper();
+  startPayout(game.resultInfo.before, game.resultInfo.earned);
+}
+
+function resultReaction(popped, duds) {
+  const T = STORY_TEXT;
+  if (save.rounds === 1) return { line: T.tutorial.round1End };
+  if (save.rounds === 2) return { line: T.tutorial.round2End, shopHint: true };
+  if (game.counts[MYTH] > 0) return { kind: 'myth', line: pick(T.roast.myth) };
+  if (popped === 0) return { line: pick(T.roast.none) };
+  const c = [];
+  if (game.counts[EPIC] + game.counts[LEGEND] > 0) c.push({ line: pick(T.roast.epic) });
+  if (game.maxChain >= CONFIG.CHAIN_ROAST_MIN) c.push({ line: pick(T.roast.chain) });
+  if (duds >= CONFIG.DUD_ROAST_MIN) c.push({ kind: 'duds', line: pick(T.roast.duds) });
+  if (game.counts[0] >= popped / 2) c.push({ line: pick(T.roast.plain) });
+  if (!c.length) c.push({ line: pick(T.roast.other) });
+  return pick(c);
+}
+
+// ================= 스토리: 말풍선, 오프닝, 엔딩, 막말 연출, 주민등록부, 재건율 =================
+const kingBubble = new Bubble(ui.bubble, { onChar: () => sfx.chirp(1, 0.06) });
+const keeperBubble = new Bubble(ui.keeperBubble, { onChar: () => sfx.chirp(1.3, 0.045) });
+keeperBubble.speed = 30;
+
+// lines: 문자열 하나 또는 차례대로 말할 줄들의 배열
+function kingSay(lines, opts = {}) {
+  ui.bubble.classList.toggle('big', !!opts.big);
+  kingBubble.say(lines, opts);
+}
+function keeperSay(lines) {
+  keeperBubble.say(pick(lines), { hold: 2.6 });
+}
+
+const tmpH = new THREE.Vector3();
+const tmpB = new THREE.Vector3();
+function placeKingBubble() {
+  const el = ui.bubble;
+  if (!kingBubble.active) return;
+  kingRig.headWorld(tmpH);
+  tmpH.y += 0.45;
+  tmpH.project(camera);
+  const W = window.innerWidth, H = window.innerHeight;
+  const x = (tmpH.x * 0.5 + 0.5) * W, y = (-tmpH.y * 0.5 + 0.5) * H;
+  const bw = el.offsetWidth, bh = el.offsetHeight;
+  let left = x + 6, flip = false;
+  if (left + bw > W - 8) { left = x - bw - 6; flip = true; }
+  left = THREE.MathUtils.clamp(left, 8, Math.max(8, W - bw - 8));
+  const top = THREE.MathUtils.clamp(y - bh - 6, 8, Math.max(8, H - bh - 8));
+  el.style.left = `${left}px`;
+  el.style.top = `${top}px`;
+  el.classList.toggle('flip', flip);
+  el.classList.toggle('wait', !kingBubble.typing && kingBubble.opts.hold == null);
+}
+
+const lerpAngle = (a, b, k) => {
+  let d = ((b - a + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+  return a + d * k;
+};
+// 꼬꼬마 3세 날아가기 연출 단계 (from 을 주지 않으면 지금 위치에서)
+function flyStep(to, dur, o = {}) {
+  const f = new THREE.Vector3(), t = new THREE.Vector3();
+  let y0 = 0;
+  return {
+    dur,
+    enter() {
+      f.copy(king.position);
+      t.copy(typeof to === 'function' ? to() : to);
+      y0 = king.rotation.y;
+      kingRig.flap = 1;
+      sfx.whoosh(0.3, 0.16);
+    },
+    update(dt, k) {
+      const e = ease.inOut(k);
+      king.position.lerpVectors(f, t, e);
+      king.position.y += Math.sin(k * Math.PI) * (o.arc ?? 0.6);
+      king.rotation.y = lerpAngle(y0, o.yaw ?? y0, e);
+    },
+    exit() {
+      king.position.copy(t);
+      if (o.yaw != null) king.rotation.y = o.yaw;
+      kingRig.flap = o.hover ? 1 : 0;
+      if (o.land) { kingRig.land(0.6); sfx.bump(0.25); }
+    },
+  };
+}
+
+function endCinema() {
+  game.cine = null;
+  document.body.classList.remove('cinema');
+}
+
+// ---------------- 오프닝 (처음 실행할 때만, 약 25초) ----------------
+function playIntro() {
+  const T = STORY_TEXT;
+  setState('story');
+  document.body.classList.add('cinema');
+  ui.bottom.classList.add('hide');
+  game.night = game.nightTarget = 1;
+  king.visible = false;
+  win.repair();
+  const hinge = cupboard.userData.hinge;
+  hinge.rotation.y = 0;
+  const from = win.center.clone().add(new THREE.Vector3(-0.35, 0.05, 0.3));
+  const ctrl = new THREE.Vector3(-3.4, 3.6, -1.0);
+  const BAG_IN = new THREE.Vector3(-2.25, 0.02, -3.35);
+  const BAG_OUT = new THREE.Vector3(-2.05, 0, -1.4);
+  let btnShown = false, bumps = 0;
+  game.cine = new Sequence([
+    { dur: 1.3 },                                                        // 조용한 밤
+    { dur: 2.6, update: (dt, k) => { game.camLift = ease.inOut(k); } },  // 창밖에 눈
+    { dur: 0.9 },
+    { // 쨍그랑! 빙글빙글 날아 들어와 조리대에 쿵
+      enter() {
+        sfx.crash();
+        sfx.squawk(1.1);
+        game.shake = Math.max(game.shake, 0.3);
+        win.crack();
+        sparkles.burst(win.center.clone().add(new THREE.Vector3(-0.35, 0.1, 0.3)), '#d8efff', 40, 2.6, 1.0);
+        king.visible = true;
+        king.position.copy(from);
+        king.scale.setScalar(0.5 * KING_SCALE);
+        kingRig.flap = 1;
+      },
+      dur: 1.5,
+      update(dt, k) {
+        const e = ease.inOut(k), u = 1 - e;
+        king.position.set(
+          u * u * from.x + 2 * u * e * ctrl.x + e * e * PARROT_HOME.x,
+          u * u * from.y + 2 * u * e * ctrl.y + e * e * PARROT_HOME.y,
+          u * u * from.z + 2 * u * e * ctrl.z + e * e * PARROT_HOME.z);
+        king.scale.setScalar((0.5 + 0.5 * e) * KING_SCALE);
+        king.rotation.set(0, PARROT_HOME_YAW + u * Math.PI * 4, Math.sin(k * Math.PI) * 0.7);
+        game.camLift = 1 - ease.inOut(Math.min(1, k * 1.2));
+        if (Math.random() < dt * 20) sparkles.burst(king.position.clone().add(new THREE.Vector3(0, 0.6, 0)), '#e8e8ea', 1, 0.6, 0.5);
+      },
+      exit() {
+        king.position.copy(PARROT_HOME);
+        king.rotation.set(0, PARROT_HOME_YAW, 0);
+        king.scale.setScalar(KING_SCALE);
+        kingRig.flap = 0;
+        kingRig.land(1);
+        kingRig.bounceCrown();
+        sfx.thud();
+        game.shake = Math.max(game.shake, 0.16);
+        game.camLift = 0;
+        sparkles.burst(PARROT_HOME.clone().add(new THREE.Vector3(0, 0.08, 0)), '#e9dcc0', 16, 1.5, 0.6);
+      },
+    },
+    { dur: 1.1 },                                                        // 왕관 튕김
+    { enter: () => kingSay(T.intro, { hold: 1.25 }), until: () => !kingBubble.active },
+    { // 날개로 찬장을 가리킨다
+      enter() {
+        kingRig.point = 1;
+        kingRig.lookYaw = 0.55;
+        sfx.squawk(1.25);
+      },
+      dur: 0.6,
+    },
+    { enter: () => sfx.creak(), dur: 0.6, update: (dt, k) => { hinge.rotation.y = -1.9 * ease.outBack(k); } },
+    { // 작은 옥수수 봉지가 데굴데굴
+      enter() {
+        bag.visible = true;
+        bag.scale.setScalar(0.5);
+        bag.position.copy(BAG_IN);
+        bag.rotation.set(0, 0, 0);
+      },
+      dur: 1.2,
+      update(dt, k) {
+        const e = ease.outCubic(k);
+        bag.position.lerpVectors(BAG_IN, BAG_OUT, e);
+        bag.position.y = Math.abs(Math.sin(e * Math.PI * 2)) * 0.2;
+        bag.rotation.x = e * Math.PI * 2;
+        const b = Math.floor(e * 4 + 0.5);
+        if (b > bumps) { bumps = b; sfx.bump(0.18); }
+      },
+      exit() {
+        bag.position.copy(BAG_OUT);
+        bag.rotation.set(0, 0.3, 0);
+      },
+    },
+    { // "자, 일해라." + [어… 네…] 버튼
+      enter() {
+        kingRig.point = 0;
+        kingRig.lookYaw = 0;
+        kingSay(T.introWork, { hold: null, keep: true });
+      },
+      update() {
+        if (!btnShown && !kingBubble.typing) {
+          btnShown = true;
+          game.introWaiting = true;
+          ui.bottom.classList.remove('hide');
+          ui.fire.classList.add('plain');
+          setFire(T.introButton, true);
+        }
+      },
+      until: () => btnShown && !game.introWaiting,
+    },
+  ], () => {
+    save.introSeen = true;
+    writeSave();
+    kingBubble.clear();
+    endCinema();
+    game.bagFrom = bag.position.clone();
+    startRound();
+  });
+}
+
+// ---------------- 막말 연출: 신화 = 엄마 ----------------
+function playMythCry(line) {
+  game.cine = new Sequence([
+    {
+      enter() {
+        game.dimUntil = game.realT + 3.6;
+        game.spotParrot = true;
+        kingRig.cry = 1;
+        kingRig.lookYaw = -0.6;
+        sfx.wail();
+        kingSay(line, { hold: 1.4, big: true });
+      },
+      dur: 3.4,
+      update(dt) {
+        if (Math.random() < dt * 16) {
+          const e = kingRig.u.eyes[Math.random() < 0.5 ? 0 : 1];
+          sparkles.burst(e.getWorldPosition(tmpB), '#8fd0ff', 1, 1.0, 0.7);
+        }
+      },
+    },
+    { enter() { kingRig.cry = 0; kingRig.lookYaw = 0; game.spotParrot = false; }, dur: 0.4 },
+  ], () => { game.cine = null; revealResult(); });
+}
+
+// ---------------- 막말 연출: 불발 알을 부리로 집어 창밖으로 ----------------
+function playDudThrow(line) {
+  const list = [];
+  for (let i = 0; i < N; i++) if (corn.state[i] === ST.KERNEL && corn.dud[i]) list.push(i);
+  list.sort(() => Math.random() - 0.5);
+  list.length = Math.min(list.length, CONFIG.DUD_THROW_MAX);
+  const steps = [{ enter() { kingSay(line, { hold: 1.2 }); sfx.squawk(0.9); kingRig.lookYaw = 0; }, dur: 1.4 }];
+  const hoverAt = (i) => corn.position(i, new THREE.Vector3()).add(new THREE.Vector3(0, 0.05, -0.6));
+  const toss = { from: new THREE.Vector3(), to: new THREE.Vector3() };
+  for (const i of list) {
+    steps.push(flyStep(() => hoverAt(i), 0.5, { arc: 0.45, yaw: 0, hover: true }));
+    steps.push({ // 콕 집기
+      enter() { kingRig.peck = 1; },
+      dur: 0.26,
+      update(dt, k) {
+        if (k > 0.55 && corn.state[i] === ST.KERNEL) {
+          corn.state[i] = ST.HELD;
+          game.held = i;
+          sfx.chirp(0.8, 0.08);
+        }
+      },
+    });
+    steps.push({ enter() { kingRig.peck = 0; }, dur: 0.2 });
+    steps.push({ // 휙! 창밖으로
+      enter() {
+        game.held = -1;
+        corn.position(i, toss.from);
+        toss.to.copy(win.center).add(new THREE.Vector3(-0.35 + (Math.random() - 0.5) * 0.4, 0.1, 0));
+        kingRig.peck = 0.5;
+        sfx.whoosh(0.4, 0.2);
+      },
+      dur: 0.7,
+      update(dt, k) {
+        kingRig.peck = 0.5 * (1 - k);
+        const x = toss.from.x + (toss.to.x - toss.from.x) * k;
+        const z = toss.from.z + (toss.to.z - toss.from.z) * k;
+        const y = toss.from.y + (toss.to.y - toss.from.y) * k + Math.sin(k * Math.PI) * 2.2;
+        corn.pos.set([x, y, z], i * 3);
+        corn.heldScale[i] = 1 - 0.4 * k;
+        corn.quat[i].multiply(tmpQ.setFromAxisAngle(tmpV.set(1, 0, 0), dt * 18));
+      },
+      exit() {
+        corn.state[i] = ST.NONE;
+        setTimeout(() => sfx.ting(0.55), 120);
+      },
+    });
+  }
+  steps.push(flyStep(PARROT_HOME, 0.7, { arc: 0.6, yaw: PARROT_HOME_YAW, land: true }));
+  game.cine = new Sequence(steps, () => { game.cine = null; kingRig.lookYaw = 0; revealResult(); });
+}
+const tmpQ = new THREE.Quaternion();
+
+// ---------------- 엔딩: 해바라기씨 50,000 ----------------
+function startEnding() {
+  const T = STORY_TEXT;
+  game.endingPending = false;
+  save.ended = true;
+  writeSave();
+  ui.result.classList.remove('show');
+  kingBubble.clear();
+  document.body.classList.add('cinema');
+  const P = win.planet;
+  P.whole();
+  P.group.visible = false;
+  const planetWorld = () => { win.group.updateMatrixWorld(); return win.group.localToWorld(P.group.position.clone()); };
+  const biteSpot = () => planetWorld().add(new THREE.Vector3(0.72, -0.98, 0.45));
+  game.cine = new Sequence([
+    { enter() { game.nightTarget = 1; }, dur: 1.8, update: (dt, k) => { game.camLift = ease.inOut(k); } },
+    flyStep(PARROT_PERCH, 1.0, { arc: 1.2, yaw: 0.2, land: true }),
+    { // 창밖 밤하늘에 팝콘 행성이 떠오른다
+      enter() {
+        P.group.visible = true;
+        P.group.scale.setScalar(0.01);
+        sfx.rise();
+      },
+      dur: 2.8,
+      update(dt, k) {
+        P.group.position.y = -1.0 + 0.8 * ease.outCubic(k);
+        P.group.scale.setScalar(Math.max(0.01, ease.outBack(Math.min(1, k * 1.25))));
+        if (Math.random() < dt * 12) sparkles.burst(planetWorld(), '#ffe7a0', 2, 0.9, 0.8);
+      },
+    },
+    { enter: () => { sfx.squawk(1.2); kingSay(T.ending.back, { hold: 1.8 }); }, until: () => !kingBubble.active },
+    flyStep(biteSpot, 0.8, { arc: 0.3, yaw: Math.atan2(-0.72, -0.45), hover: true }),
+    { enter() { P.group.rotation.y = 0; kingRig.peck = 1; }, dur: 0.3 },
+    { // 앙!
+      enter() {
+        sfx.crunch();
+        P.bite();
+        kingRig.peck = 0;
+        game.shake = Math.max(game.shake, 0.12);
+        sparkles.burst(planetWorld().add(new THREE.Vector3(0.25, 0, 0.1)), '#f7f1e3', 26, 1.6, 0.9);
+        game.chew = true;
+      },
+      dur: 1.0,
+      exit() { game.chew = false; },
+    },
+    flyStep(PARROT_PERCH, 0.7, { arc: 0.4, yaw: 0.2, land: true }),
+    { enter: () => kingSay(T.ending.again, { hold: 1.6 }), until: () => !kingBubble.active },
+    { dur: 1.4, update: (dt, k) => { game.camLift = 1 - ease.inOut(k); } },
+    flyStep(PARROT_HOME, 0.9, { arc: 0.8, yaw: PARROT_HOME_YAW, land: true }),
+  ], () => {
+    endCinema();
+    game.nightTarget = 0;
+    updateRebuild();
+    ui.result.classList.add('show');
+    sfx.paper();
+  });
+}
+
+// ---------------- 왕실 주민등록부 ----------------
+let regTimer = 0;
+function renderRegistry(fresh) {
+  ui.regList.innerHTML = GRADES.map((g, k) => {
+    const seen = save.reg[k];
+    const dot = g.rainbow ? 'class="dot rainbow"' : `class="dot" style="background:${g.color}"`;
+    return `<li class="${seen ? '' : 'unknown'} ${k === fresh ? 'fresh' : ''}"><span ${dot}></span>`
+      + `<span class="g">${g.name}</span><span class="who">${seen ? STORY_TEXT.residents[k] : STORY_TEXT.unknownResident}</span>`
+      + `${k === fresh ? `<span class="stamp">${STORY_TEXT.freshStamp}</span>` : ''}</li>`;
+  }).join('');
+}
+function openRegistry(fresh, auto) {
+  renderRegistry(fresh);
+  ui.registry.classList.add('show');
+  ui.regBtn.classList.remove('new');
+  sfx.paper();
+  if (fresh >= 0) setTimeout(() => sfx.ting(1.2), 380);
+  clearTimeout(regTimer);
+  if (auto) regTimer = setTimeout(closeRegistry, 4200);
+}
+function closeRegistry() {
+  clearTimeout(regTimer);
+  ui.registry.classList.remove('show');
+}
+ui.registry.addEventListener('click', (e) => { if (e.target === ui.registry) closeRegistry(); });
+
+function registerResident(g) {
+  const isNew = !save.reg[g];
+  if (isNew) { save.reg[g] = 1; writeSave(); }
+  if (g < RARE) return;
+  if (!save.regIntro) {
+    // 3판부터: 첫 레어 이상이 나오면 주민등록부 첫 소개
+    if (save.rounds >= 2) {
+      save.regIntro = true;
+      writeSave();
+      ui.regBtn.classList.remove('hidden');
+      openRegistry(g, true);
+      kingSay(STORY_TEXT.tutorial.firstRare, { hold: 2.4 });
+    }
+  } else if (isNew) {
+    openRegistry(g, true);
+    kingSay(pick(STORY_TEXT.newResident), { hold: 1.8 });
+  }
+}
+
+// ---------------- 팝콘 행성 재건율 ----------------
+function updateRebuild() {
+  if (save.ended) {
+    ui.rebuildText.textContent = STORY_TEXT.rebuildDone;
+    ui.rebuildFill.style.width = '100%';
+    ui.rebuild.classList.add('done');
+    return;
+  }
+  const p = Math.min(100, (save.earned / CONFIG.GOAL_SEEDS) * 100);
+  const txt = p >= 10 ? String(Math.floor(p)) : p >= 1 ? (Math.floor(p * 10) / 10).toFixed(1) : (Math.floor(p * 100) / 100).toFixed(2);
+  ui.rebuildText.textContent = STORY_TEXT.rebuild(txt);
+  ui.rebuildFill.style.width = `${p}%`;
+}
+
+// ---------------- 매 프레임: 앵무새, 말풍선, 소품 ----------------
+function updateStory(realDt) {
+  kingBubble.update(realDt);
+  keeperBubble.update(realDt);
+  kingRig.talking = kingBubble.typing || !!game.chew;
+  // 집에 서 있을 때: 요리 중엔 팬을 지켜보고, 긴 연쇄엔 들썩
+  if (!game.cine && king.position.distanceToSquared(PARROT_HOME) < 0.01) {
+    if (game.state === 'heating' || game.state === 'ready' || game.state === 'lighting') {
+      const want = Math.atan2(PAN.x - king.position.x, PAN.z - king.position.z) - king.rotation.y;
+      kingRig.lookYaw = THREE.MathUtils.clamp(lerpAngle(0, want, 1), -0.9, 0.9);
+    } else {
+      kingRig.lookYaw = Math.sin(game.realT * 0.4) * 0.25;
+    }
+    kingRig.flap = game.state === 'heating' && game.combo >= 10 ? 0.25 : 0;
+  }
+  kingRig.update(realDt);
+  // 상점 주인
+  if (ui.shop.classList.contains('show')) {
+    game.keeperIn = Math.min(1, game.keeperIn + realDt / 0.45);
+    keeper.position.y = -1.3 * (1 - ease.outBack(game.keeperIn));
+    keeperRig.talking = keeperBubble.typing;
+    keeperRig.update(realDt);
+  }
+  // 부리에 문 알
+  if (game.held >= 0) {
+    kingRig.beakWorld(tmpB);
+    corn.pos.set([tmpB.x, tmpB.y - 0.03, tmpB.z], game.held * 3);
+  }
+  // 찬장 문 닫기
+  if (game.doorT >= 0) {
+    const h = cupboard.userData.hinge;
+    h.rotation.y += (0 - h.rotation.y) * Math.min(1, realDt * 7);
+    if (Math.abs(h.rotation.y) < 0.01) { h.rotation.y = 0; game.doorT = -1; sfx.tick(0.2); }
+  }
+  win.update(realDt, game.realT);
+  game.night += (game.nightTarget - game.night) * Math.min(1, realDt * 1.5);
+}
+
+// 상점 메모 위 칸에 꼬꼬마 4세를 그린다 (같은 캔버스, 그 영역만)
+function renderKeeper() {
+  if (!ui.shop.classList.contains('show')) return;
+  const r = ui.keeperSlot.getBoundingClientRect();
+  if (r.width < 10 || r.height < 10) return;
+  const vh = r.height, vw = Math.min(r.width * 0.55, vh * 1.25);
+  const x = r.left + r.width * 0.04, y = window.innerHeight - r.bottom;
+  keeperCam.aspect = vw / vh;
+  keeperCam.updateProjectionMatrix();
+  renderer.autoClear = false;
+  renderer.setScissorTest(true);
+  renderer.setScissor(x, y, vw, vh);
+  renderer.setViewport(x, y, vw, vh);
+  renderer.clearDepth();
+  renderer.render(keeperScene, keeperCam);
+  renderer.setScissorTest(false);
+  renderer.setViewport(0, 0, window.innerWidth, window.innerHeight);
+  renderer.autoClear = true;
 }
 
 // ---------------- 연출 업데이트 ----------------
@@ -954,7 +1671,14 @@ function updateBag(dt) {
   const H = bag.userData.height;
   if (t < 1.4) {
     const k = ease.outCubic(t / 1.4);
-    bag.position.lerpVectors(BAG_START, BAG_PIVOT, k);
+    if (game.bagFrom) {
+      // 인트로에서 굴러 나온 작은 봉지가 폴짝 날아와 커진다
+      bag.position.lerpVectors(game.bagFrom, BAG_PIVOT, k);
+      bag.position.y += Math.sin(k * Math.PI) * 1.2;
+      bag.scale.setScalar(0.5 + 0.5 * k);
+    } else {
+      bag.position.lerpVectors(BAG_START, BAG_PIVOT, k);
+    }
     bag.rotation.set(0, 0.3 * (1 - k), Math.sin(t * 5) * 0.06 * (1 - k));
   } else if (t < 2.0) {
     const k = ease.inOut((t - 1.4) / 0.6);
@@ -988,6 +1712,8 @@ function updateBag(dt) {
     bag.rotation.set(0, -0.3 * k, 0);
   } else {
     bag.visible = false;
+    bag.scale.setScalar(1);
+    game.bagFrom = null;
     setState('settle');
   }
 }
@@ -1065,11 +1791,15 @@ function updateLighting(dt) {
   const dimming = game.realT < game.dimUntil;
   const f = dimming ? 0.12 : 1;
   const k = Math.min(1, dt * (dimming ? 8 : 3));
-  hemi.intensity += (BASE_LIGHT.hemi * f - hemi.intensity) * k;
-  sun.intensity += (BASE_LIGHT.sun * f - sun.intensity) * k;
-  const spotOn = dimming && game.mythIdx >= 0;
+  // 밤(인트로/엔딩): 조금 어둡게, 그래도 부엌은 따뜻하게
+  hemi.intensity += (BASE_LIGHT.hemi * f * (1 - 0.3 * game.night) - hemi.intensity) * k;
+  sun.intensity += (BASE_LIGHT.sun * f * (1 - 0.45 * game.night) - sun.intensity) * k;
+  const spotOn = dimming && (game.mythIdx >= 0 || game.spotParrot);
   spot.intensity += ((spotOn ? 90 : 0) - spot.intensity) * k;
-  if (game.mythIdx >= 0) {
+  if (game.spotParrot) {
+    kingRig.headWorld(spot.target.position);
+    spot.position.copy(spot.target.position).add(tmpV.set(0.5, 4.5, 1.6));
+  } else if (game.mythIdx >= 0) {
     corn.position(game.mythIdx, spot.target.position);
     spot.position.copy(spot.target.position).add(tmpV.set(-0.8, 4.5, 1.5));
   }
@@ -1117,6 +1847,7 @@ function frame(now) {
         K.pan.position.x = 0;
         setState('ready');
         setFire('불 켜기', true);
+        if (tutorialRound()) kingSay(STORY_TEXT.tutorial.round1Start, { hold: 3 });
       }
       break;
     case 'lighting':
@@ -1156,6 +1887,8 @@ function frame(now) {
       break;
   }
 
+  if (game.cine) game.cine.update(realDt);
+  updateStory(realDt);
   updateLighterKnob(dt);
   updateUpgradeAnims(realDt);
   updatePayout(realDt);
@@ -1175,16 +1908,32 @@ function frame(now) {
   // 화면 흔들림
   game.shake *= Math.pow(0.02, realDt);
   updateZoom(realDt);
-  camera.position.copy(camBase).sub(camTarget).multiplyScalar(1 - game.zoom).add(camTarget);
+  // 평소 시점 ↔ 창문 올려다보는 시점(인트로/엔딩)
+  camPos.lerpVectors(camBase, liftPos, game.camLift);
+  camLook.lerpVectors(camTarget, LIFT_TARGET, game.camLift);
+  camera.position.copy(camPos).sub(camLook).multiplyScalar(1 - game.zoom).add(camLook);
+  camera.lookAt(camLook);
   if (game.shake > 0.001) {
     camera.position.x += (Math.random() - 0.5) * game.shake;
     camera.position.y += (Math.random() - 0.5) * game.shake;
   }
   composer.render();
+  renderKeeper();
+  placeKingBubble();
 }
 
 // 저장된 업그레이드를 장면에 반영
 applyUpgrades();
+// 저장된 스토리 진행 상태
+king.visible = save.introSeen;
+if (save.introSeen) win.crack();          // 인트로에서 깨진 창문은 그대로
+if (save.ended) {                          // 반쪽이 된 행성이 창밖에 떠 있다
+  win.planet.group.visible = true;
+  win.planet.group.position.y = -0.2;
+  win.planet.bite();
+}
+if (save.regIntro) ui.regBtn.classList.remove('hidden');
+updateRebuild();
 
 // 셰이더를 미리 컴파일한 뒤 로딩 화면을 걷는다
 renderer.compile(scene, camera);
@@ -1192,4 +1941,7 @@ document.getElementById('loading').classList.add('hide');
 requestAnimationFrame(frame);
 
 // 디버그 핸들
-window.__game = { game, corn, sfx, K, showResult, save, stats, CONFIG, applyUpgrades, setWallet, chainNote, beatInterval };
+window.__game = {
+  game, corn, sfx, K, showResult, save, stats, CONFIG, STORY_TEXT, applyUpgrades, setWallet, chainNote, beatInterval,
+  king, kingRig, kingBubble, win, startEnding, playIntro, openRegistry, writeSave, updateRebuild, playDudThrow, playMythCry,
+};

@@ -383,4 +383,205 @@ export class Sfx {
     this.env(g, t, 0.02, 0.2, 0.2);
     n.connect(bp).connect(g).connect(this.master);
   }
+
+  // ---------------- 스토리 효과음 ----------------
+  // 노이즈 한 덩어리: 필터 종류/주파수/길이
+  _burst(t, dur, type, freq, q, peak, a = 0.002) {
+    const n = this.noiseSrc(t, dur + 0.05);
+    const f = this.ctx.createBiquadFilter();
+    f.type = type;
+    f.frequency.value = freq;
+    f.Q.value = q;
+    const g = this.ctx.createGain();
+    this.env(g, t, a, peak, dur);
+    n.connect(f).connect(g).connect(this.master);
+    return f;
+  }
+
+  // 유리창 쨍그랑: 날카로운 충격 + 높은 유리 조각 딸랑이 여러 개
+  crash() {
+    if (!this.ok) return;
+    const t = this.now;
+    this._burst(t, 0.35, 'highpass', 2500, 0.7, 0.8, 0.001);
+    this._burst(t, 0.12, 'bandpass', 900, 0.8, 0.5, 0.001);
+    this.tone('sine', 95, t, 0.003, 0.4, 0.2);
+    for (let i = 0; i < 16; i++) {
+      const tt = t + 0.04 + Math.random() * 0.7 * (i / 16) + i * 0.015;
+      const f = 2600 + Math.random() * 3800;
+      this.tone('sine', f, tt, 0.001, 0.06 + Math.random() * 0.08, 0.08 + Math.random() * 0.2);
+      this.tone('triangle', f * 1.41, tt, 0.001, 0.03, 0.06);
+    }
+    for (let i = 0; i < 6; i++) this._burst(t + 0.15 + i * 0.09 + Math.random() * 0.05, 0.05, 'highpass', 4000, 1, 0.25);
+  }
+
+  // 조리대에 쿵 착지
+  thud() {
+    if (!this.ok) return;
+    const t = this.now;
+    const o = this.ctx.createOscillator();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(150, t);
+    o.frequency.exponentialRampToValueAtTime(55, t + 0.18);
+    const g = this.ctx.createGain();
+    this.env(g, t, 0.003, 0.7, 0.25);
+    o.connect(g).connect(this.master);
+    o.start(t);
+    o.stop(t + 0.35);
+    this._burst(t, 0.08, 'lowpass', 600, 0.7, 0.4);
+  }
+
+  // 왕관 "띵"
+  ting(p = 1) {
+    if (!this.ok) return;
+    const t = this.now;
+    this.tone('sine', 2093 * p, t, 0.001, 0.12, 0.5);
+    this.tone('sine', 3136 * p, t + 0.01, 0.001, 0.05, 0.35);
+  }
+
+  // 앵무새 말소리: 짧은 "꾸룩" (글자마다)
+  chirp(pitch = 1, vol = 0.07) {
+    if (!this.ok) return;
+    const t = this.now;
+    const f = (520 + Math.random() * 260) * pitch;
+    const o = this.ctx.createOscillator();
+    o.type = 'square';
+    o.frequency.setValueAtTime(f, t);
+    o.frequency.exponentialRampToValueAtTime(f * (Math.random() < 0.5 ? 1.35 : 0.8), t + 0.05);
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 2200;
+    const g = this.ctx.createGain();
+    this.env(g, t, 0.004, vol, 0.05);
+    o.connect(lp).connect(g).connect(this.master);
+    o.start(t);
+    o.stop(t + 0.08);
+  }
+
+  // 앵무새 꽥!
+  squawk(pitch = 1) {
+    if (!this.ok) return;
+    const t = this.now;
+    const o = this.ctx.createOscillator();
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(900 * pitch, t);
+    o.frequency.linearRampToValueAtTime(1500 * pitch, t + 0.06);
+    o.frequency.exponentialRampToValueAtTime(700 * pitch, t + 0.22);
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 1600;
+    bp.Q.value = 1.5;
+    const g = this.ctx.createGain();
+    this.env(g, t, 0.01, 0.22, 0.22);
+    o.connect(bp).connect(g).connect(this.master);
+    o.start(t);
+    o.stop(t + 0.3);
+  }
+
+  // 날갯짓 / 휙
+  whoosh(dur = 0.35, vol = 0.25) {
+    if (!this.ok) return;
+    const t = this.now;
+    const f = this._burst(t, dur, 'bandpass', 500, 1.2, vol, dur * 0.4);
+    f.frequency.setValueAtTime(400, t);
+    f.frequency.exponentialRampToValueAtTime(1800, t + dur);
+  }
+
+  // 찬장 문 끼익
+  creak() {
+    if (!this.ok) return;
+    const t = this.now;
+    const o = this.ctx.createOscillator();
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(180, t);
+    o.frequency.linearRampToValueAtTime(260, t + 0.25);
+    o.frequency.linearRampToValueAtTime(210, t + 0.5);
+    const lfo = this.ctx.createOscillator();
+    lfo.frequency.value = 31;
+    const lg = this.ctx.createGain();
+    lg.gain.value = 40;
+    lfo.connect(lg).connect(o.frequency);
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 1100;
+    bp.Q.value = 4;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.12, t + 0.08);
+    g.gain.linearRampToValueAtTime(0.0001, t + 0.55);
+    o.connect(bp).connect(g).connect(this.master);
+    o.start(t); lfo.start(t);
+    o.stop(t + 0.6); lfo.stop(t + 0.6);
+  }
+
+  // 봉지 데굴 (한 번 구를 때)
+  bump(vol = 0.2) {
+    if (!this.ok) return;
+    const t = this.now;
+    this._burst(t, 0.07, 'lowpass', 900, 0.8, vol);
+    this.tone('sine', 130 + Math.random() * 40, t, 0.003, vol * 0.8, 0.08);
+  }
+
+  // 바삭 한 입
+  crunch() {
+    if (!this.ok) return;
+    const t = this.now;
+    for (let i = 0; i < 9; i++) this._burst(t + i * 0.028 + Math.random() * 0.012, 0.03, 'bandpass', 1800 + Math.random() * 2500, 1.4, 0.35);
+    this.tone('sine', 120, t, 0.003, 0.3, 0.12);
+  }
+
+  // 신화 = 엄마: "엄마아아아" 오열 (흔들리는 내려가는 톱니파)
+  wail() {
+    if (!this.ok) return;
+    const t = this.now;
+    const o = this.ctx.createOscillator();
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(640, t);
+    o.frequency.linearRampToValueAtTime(980, t + 0.35);
+    o.frequency.linearRampToValueAtTime(820, t + 1.2);
+    o.frequency.exponentialRampToValueAtTime(380, t + 2.2);
+    const lfo = this.ctx.createOscillator();
+    lfo.frequency.value = 7;
+    const lg = this.ctx.createGain();
+    lg.gain.value = 45;
+    lfo.connect(lg).connect(o.frequency);
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 1300;
+    bp.Q.value = 1.2;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.2, t + 0.12);
+    g.gain.setValueAtTime(0.2, t + 1.6);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 2.3);
+    o.connect(bp).connect(g).connect(this.master);
+    o.start(t); lfo.start(t);
+    o.stop(t + 2.4); lfo.stop(t + 2.4);
+  }
+
+  // 행성 떠오름: 부드러운 화음이 차오름
+  rise() {
+    if (!this.ok) return;
+    const t = this.now;
+    [261.6, 329.6, 392, 523.25, 659.25].forEach((f, i) => {
+      const o = this.ctx.createOscillator();
+      o.type = 'triangle';
+      o.frequency.value = f;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(0.06, t + 0.6 + i * 0.25);
+      g.gain.setValueAtTime(0.06, t + 2.6);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 3.6);
+      o.connect(g).connect(this.master);
+      o.start(t);
+      o.stop(t + 3.7);
+    });
+    for (let i = 0; i < 10; i++) this.tone('sine', 1568 + i * 220, t + 0.3 + i * 0.18, 0.002, 0.04, 0.3);
+  }
+
+  // 상점 버튼 반짝
+  sparkleUi() {
+    if (!this.ok) return;
+    const t = this.now;
+    [1568, 2093, 2637].forEach((f, i) => this.tone('sine', f, t + i * 0.07, 0.002, 0.08, 0.25));
+  }
 }

@@ -225,7 +225,7 @@ function makeLighter() {
 }
 
 // ---------- 점화 도구 (불 업그레이드 단계별) ----------
-// 0 성냥 · 1 라이터 · 2 토치 · 3 가스버너 · 4 화염방사기. userData.tip 은 불꽃이 튀는 끝.
+// 0 성냥 · 1 라이터 · 2 토치 · 3 화염방사기 · 4 작은 태양. userData.tip 은 불꽃이 튀는 끝.
 export function makeIgniter(level) {
   if (level === 1) return makeLighter();
   const g = new THREE.Group();
@@ -261,23 +261,6 @@ export function makeIgniter(level) {
     g.add(can, head, nozzle, trig);
     g.userData.tip = new THREE.Vector3(0.6, 0.18, 0);
   } else if (level === 3) {
-    // 가스버너: 큰 주황 가스통 + 밸브 + 긴 노즐
-    const can = cyl(0.19, 0.62, 0xd98b48);
-    can.position.set(-0.2, 0.19, 0);
-    const band = cyl(0.195, 0.1, 0xefe3c8, 0.008);
-    band.position.set(-0.2, 0.19, 0);
-    const valve = toonMesh(rbox(0.16, 0.2, 0.2, 0.05), 0xb89a52, { outline: 0.012 });
-    valve.position.set(0.19, 0.19, 0);
-    const knob = toonMesh(new THREE.CylinderGeometry(0.07, 0.07, 0.06, 14), 0x3d3a38, { outline: 0.008 });
-    knob.position.set(0.19, 0.32, 0);
-    const pipe = cyl(0.04, 0.5, 0xc4c2bb, 0.008);
-    pipe.position.set(0.5, 0.22, 0);
-    const cup = toonMesh(lathe([[0.04, 0], [0.07, 0.12], [0.065, 0.14], [0.035, 0.02]], 14), 0x8d8a83, { outline: 0.008, matOpts: { side: THREE.DoubleSide } });
-    cup.rotation.z = -Math.PI / 2;
-    cup.position.set(0.74, 0.22, 0);
-    g.add(can, band, valve, knob, pipe, cup);
-    g.userData.tip = new THREE.Vector3(0.88, 0.22, 0);
-  } else {
     // 화염방사기(장난감 느낌): 연료통 두 개 + 손잡이 + 긴 총열
     const t1 = cyl(0.16, 0.7, 0xb0594a);
     t1.position.set(-0.3, 0.16, -0.17);
@@ -296,6 +279,28 @@ export function makeIgniter(level) {
     muzzle.position.set(1.15, 0.22, 0);
     g.add(t1, t2, strap, body, grip, barrel, muzzle);
     g.userData.tip = new THREE.Vector3(1.22, 0.22, 0);
+  } else {
+    // 작은 태양: 받침 위에 둥실 떠 있는 빛나는 공 + 햇살 가시
+    const stand = toonMesh(lathe([[0, 0], [0.22, 0], [0.24, 0.04], [0.12, 0.08], [0.05, 0.1], [0.05, 0.3], [0, 0.3]], 20), 0x8d6a4a, { outline: 0.01 });
+    const ball = toonMesh(new THREE.IcosahedronGeometry(0.2, 2), 0xffc94a, { outline: 0.012, matOpts: { emissive: 0xff9a2a, emissiveIntensity: 0.55 } });
+    ball.position.y = 0.55;
+    g.add(stand, ball);
+    for (let k = 0; k < 10; k++) {
+      const ray = toonMesh(new THREE.ConeGeometry(0.045, 0.14, 8), 0xffe27a, { outline: 0.008, matOpts: { emissive: 0xffb030, emissiveIntensity: 0.4 } });
+      const a = (k / 10) * Math.PI * 2;
+      ray.position.set(Math.cos(a) * 0.27, 0.55 + Math.sin(a) * 0.27, 0);
+      ray.rotation.z = a - Math.PI / 2;
+      g.add(ray);
+    }
+    const face = new THREE.Group(); // 졸린 눈
+    for (const x of [-0.07, 0.07]) {
+      const e = new THREE.Mesh(new THREE.TorusGeometry(0.03, 0.009, 6, 12, Math.PI), toon(0x3a2e28));
+      e.position.set(x, 0.58, 0.195);
+      e.rotation.z = Math.PI;
+      face.add(e);
+    }
+    g.add(face);
+    g.userData.tip = new THREE.Vector3(0.2, 0.55, 0);
   }
   return g;
 }
@@ -530,3 +535,6 @@ export function buildKitchen(scene) {
 
   return refs;
 }
+
+// 스토리 소품에서 같이 쓰는 도형/텍스처 헬퍼
+export { rbox, lathe, woodTexture };

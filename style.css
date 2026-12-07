@@ -37,18 +37,21 @@ html, body {
   border: 2px solid rgba(58, 46, 40, 0.75);
 }
 
-/* 코인 아이콘 */
+/* 해바라기씨 아이콘 (작은 줄무늬 씨앗). 클래스 이름은 예전 그대로 .coin */
 .coin {
   display: inline-block;
-  width: 16px; height: 16px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 35% 35%, #fbe39a 0 30%, #e9b949 31% 70%, #c98f2e 71%);
+  width: 11px; height: 17px;
+  border-radius: 50% 50% 50% 50% / 62% 62% 38% 38%;
+  background: linear-gradient(90deg,
+    #3b3532 0 20%, #efe6cf 20% 31%, #3b3532 31% 44%, #efe6cf 44% 56%,
+    #3b3532 56% 69%, #efe6cf 69% 80%, #3b3532 80%);
   border: 2px solid var(--ink);
-  vertical-align: -2px;
-  margin-right: 4px;
+  vertical-align: -3px;
+  margin: 0 5px 0 2px;
+  transform: rotate(22deg);
   flex: none;
 }
-.coin.big { width: 22px; height: 22px; vertical-align: -4px; }
+.coin.big { width: 15px; height: 23px; vertical-align: -5px; }
 
 /* 보유 코인 */
 #wallet {
@@ -347,4 +350,134 @@ html, body {
   35% { transform: translate(-50%, -120%) scale(1) rotate(var(--rot, 0deg)); }
   75% { opacity: 1; }
   100% { opacity: 0; transform: translate(-50%, -190%) scale(0.95) rotate(var(--rot, 0deg)); }
+}
+
+/* ---------- 팝콘 행성 재건율 ---------- */
+#rebuild {
+  position: fixed;
+  z-index: 20;
+  top: calc(14px + env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%) rotate(-0.8deg);
+  width: min(300px, 38vw);
+  padding: 4px 12px 7px;
+  text-align: center;
+}
+#rebuild .label { font-size: 18px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#rebuild .bar { height: 10px; border: 2px solid var(--ink); border-radius: 999px; background: #e9dcc0; overflow: hidden; margin-top: 2px; }
+#rebuild .fill { height: 100%; width: 0%; background: linear-gradient(90deg, #f2da88, #f0a85a); border-radius: 999px; transition: width 0.6s; }
+#rebuild.done .fill { background: linear-gradient(90deg, #ff9a9a, #ffe08a, #a8e6a0, #9fd4f2, #c9a4ff); }
+@media (max-width: 620px) { #rebuild .label { font-size: 14px; } #rebuild { top: calc(70px + env(safe-area-inset-top)); width: 60vw; } }
+
+/* 주민등록부 버튼 */
+#regBtn {
+  position: fixed;
+  z-index: 20;
+  top: calc(66px + env(safe-area-inset-top));
+  left: calc(14px + env(safe-area-inset-left));
+  font-family: inherit; font-size: 18px; font-weight: 700; color: var(--ink);
+  padding: 3px 12px 1px;
+  cursor: pointer;
+  transform: rotate(1deg);
+}
+#regBtn.hidden { display: none; }
+#regBtn.new { animation: glow 1.2s ease-in-out infinite; }
+
+/* ---------- 말풍선 ---------- */
+.bubble {
+  position: fixed;
+  z-index: 30;
+  left: 0; top: 0;
+  max-width: min(330px, 62vw);
+  padding: 10px 18px 8px;
+  font-size: 23px;
+  line-height: 1.3;
+  font-weight: 700;
+  color: var(--ink);
+  background: var(--cream);
+  border: 2.5px solid var(--ink);
+  border-radius: 26px;
+  box-shadow: 0 4px 0 rgba(58, 46, 40, 0.25);
+  opacity: 0;
+  transform: scale(0.6);
+  transform-origin: 0% 100%;
+  pointer-events: none;
+  transition: opacity 0.15s, transform 0.25s cubic-bezier(0.2, 1.6, 0.4, 1);
+  word-break: keep-all;
+}
+.bubble.show { opacity: 1; transform: scale(1); }
+.bubble::after {           /* 꼬리 (왼쪽 아래, 앵무새 쪽) */
+  content: '';
+  position: absolute;
+  left: 14px; bottom: -14px;
+  width: 22px; height: 22px;
+  background: var(--cream);
+  border-right: 2.5px solid var(--ink);
+  border-bottom: 2.5px solid var(--ink);
+  transform: skewX(35deg) rotate(30deg);
+  border-bottom-right-radius: 6px;
+}
+.bubble.flip { transform-origin: 100% 100%; }
+.bubble.flip::after { left: auto; right: 14px; transform: skewX(-35deg) rotate(-30deg) scaleX(-1); }
+.bubble .more { display: none; font-size: 14px; margin-left: 6px; opacity: 0.6; animation: more 0.8s ease-in-out infinite; }
+.bubble.wait .more { display: inline-block; }
+.bubble.big { font-size: 34px; }
+@keyframes more { 50% { transform: translateY(3px); } }
+
+/* ---------- 상점 주인 꼬꼬마 4세 ---------- */
+.shopCol { display: flex; flex-direction: column; align-items: center; max-height: 100%; }
+#keeperSlot { position: relative; width: min(380px, 92vw); height: 118px; flex: none; pointer-events: none; }
+.bubble.keeper {
+  position: absolute;
+  left: 58%; top: 6px;
+  max-width: 44%;
+  font-size: 17px;
+  padding: 6px 12px 4px;
+  border-radius: 18px;
+}
+.bubble.keeper::after { left: -10px; bottom: 12px; width: 16px; height: 16px; transform: rotate(45deg) skew(10deg, 10deg); border-right: none; border-left: 2.5px solid var(--ink); }
+.shopCol .shopMemo { max-height: calc(100vh - 220px); }
+@media (max-aspect-ratio: 1/1) {
+  #keeperSlot { width: min(560px, 96vw); height: 96px; }
+  .shopCol .shopMemo { max-height: 42vh; }
+}
+
+/* 상점 버튼 반짝 (튜토리얼) */
+.btn.glow { animation: glow 1.1s ease-in-out infinite; }
+@keyframes glow {
+  0%, 100% { box-shadow: 0 5px 0 var(--ink), 0 0 0 0 rgba(255, 214, 102, 0.0); }
+  50% { box-shadow: 0 5px 0 var(--ink), 0 0 0 10px rgba(255, 214, 102, 0.75); transform: scale(1.06); }
+}
+#fireBtn.plain:not(:disabled)::before { content: none; }
+
+/* ---------- 왕실 주민등록부 ---------- */
+#registry { z-index: 26; }
+.regMemo { width: min(400px, 92vw); }
+#regList { list-style: none; margin: 4px 0 10px; padding: 0; text-align: left; font-size: 21px; }
+#regList li { display: flex; align-items: center; gap: 10px; min-height: 38px; position: relative; }
+#regList li .dot { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--ink); flex: none; }
+#regList li .g { width: 44px; font-size: 16px; color: var(--ink-soft); flex: none; }
+#regList li .who { flex: 1; }
+#regList li.unknown { opacity: 0.4; }
+#regList li .stamp {
+  position: absolute; right: 0;
+  color: #d9546a; border: 2.5px solid #d9546a; border-radius: 8px;
+  padding: 0 6px; font-size: 18px; font-weight: 700;
+  transform: rotate(-12deg);
+}
+#regList li.fresh { background: rgba(255, 224, 138, 0.45); border-radius: 10px; }
+#regList li.fresh .stamp { animation: stamp 0.5s cubic-bezier(0.2, 1.8, 0.4, 1) both; }
+@keyframes stamp { 0% { opacity: 0; transform: scale(2.4) rotate(-12deg); } 100% { opacity: 1; transform: scale(1) rotate(-12deg); } }
+
+/* 연출 중에는 위쪽 UI 를 살짝 숨긴다 */
+body.cinema #wallet, body.cinema #chain, body.cinema #rebuild, body.cinema #regBtn { opacity: 0; pointer-events: none; }
+#wallet, #rebuild, #regBtn { transition: opacity 0.4s; }
+#chain { transition: opacity 0.4s, transform 0.15s; }
+#bottom { transition: opacity 0.3s; }
+#bottom.hide { opacity: 0; }
+#bottom.hide * { pointer-events: none !important; }
+
+/* 결과 메모: 가로 화면에서는 오른쪽으로 비켜서 꼬꼬마 3세 말풍선 자리를 남긴다 */
+@media (min-aspect-ratio: 6/5) {
+  #result { justify-content: flex-end; padding-right: max(4vw, 18px); }
 }

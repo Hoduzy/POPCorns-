@@ -22,8 +22,19 @@
 <body>
   <canvas id="c"></canvas>
 
-  <!-- 보유 코인 -->
-  <div id="wallet" class="paper small"><span class="coin big"></span><b id="walletNum">0</b></div>
+  <!-- 보유 해바라기씨 (화폐) -->
+  <div id="wallet" class="paper small" title="해바라기씨"><span class="coin big"></span><b id="walletNum">0</b></div>
+  <!-- 왕실 주민등록부 열기 -->
+  <button id="regBtn" class="paper small hidden">📜 주민등록부</button>
+
+  <!-- 팝콘 행성 재건율 -->
+  <div id="rebuild" class="paper small">
+    <div class="label" id="rebuildText">팝콘 행성 재건율 0%</div>
+    <div class="bar"><div class="fill" id="rebuildFill"></div></div>
+  </div>
+
+  <!-- 꼬꼬마 3세의 말풍선 -->
+  <div id="bubble" class="bubble"><span class="txt"></span><span class="more">▼</span></div>
 
   <!-- 연쇄 카운터 -->
   <div id="chain" class="paper small">
@@ -45,8 +56,8 @@
   <div id="intro" class="overlay show">
     <div class="memo">
       <div class="tape"></div>
-      <h1>오늘의 팝콘</h1>
-      <p>옥수수알이 기다리고 있어요.<br />불을 켜고 톡톡 터지는 소리를 들어봐요.</p>
+      <h1>팝콘 타임</h1>
+      <p id="introText">눈 내리는 조용한 밤.<br />따뜻한 부엌에서 팝콘을 튀겨요.</p>
       <p class="hint">소리가 나니 무음 모드를 꺼주세요 🔈</p>
       <button id="startBtn" class="btn">시작하기</button>
     </div>
@@ -62,7 +73,7 @@
       <div class="stat"><span>최장 연쇄</span><b id="resultChain">0</b></div>
       <div class="stat total">터진 팝콘 <b id="resultPopped">0</b>개 / 못 터진 알 <b id="resultDud">0</b>개</div>
       <div class="stat-sub" id="resultDudInfo"></div>
-      <div class="coinTotal"><span class="coin big"></span>획득 코인 <b id="resultCoins">+0</b></div>
+      <div class="coinTotal"><span class="coin big"></span>획득 해바라기씨 <b id="resultCoins">+0</b></div>
       <div class="btnRow">
         <button id="shopBtn" class="btn alt">상점</button>
         <button id="againBtn" class="btn">다시 하기</button>
@@ -72,6 +83,11 @@
 
   <!-- 상점 메모 (장면이 보이도록 옆에 붙는다) -->
   <div id="shop" class="overlay side">
+    <div class="shopCol">
+    <!-- 상점 주인 꼬꼬마 4세가 여기 3D 로 그려진다 -->
+    <div id="keeperSlot">
+      <div id="keeperBubble" class="bubble keeper"><span class="txt"></span></div>
+    </div>
     <div class="memo shopMemo">
       <div class="tape"></div>
       <h2>상점</h2>
@@ -79,6 +95,18 @@
       <div id="shopList"></div>
       <button id="shopClose" class="btn">닫기</button>
       <div><button id="resetSave" class="link">처음부터</button></div>
+    </div>
+    </div>
+  </div>
+
+  <!-- 왕실 주민등록부 (도감) -->
+  <div id="registry" class="overlay">
+    <div class="memo regMemo">
+      <div class="tape"></div>
+      <h2>왕실 주민등록부</h2>
+      <p class="hint">팝콘으로 환생한 팝콘 행성 백성들</p>
+      <ul id="regList"></ul>
+      <button id="regClose" class="btn">닫기</button>
     </div>
   </div>
 
