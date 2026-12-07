@@ -1381,6 +1381,7 @@ function playIntro() {
         if (!btnShown && !kingBubble.typing) {
           btnShown = true;
           game.introWaiting = true;
+          document.body.classList.remove('cinema');
           ui.bottom.classList.remove('hide');
           ui.fire.classList.add('plain');
           setFire(T.introButton, true);
@@ -1795,7 +1796,7 @@ function updateLighting(dt) {
   hemi.intensity += (BASE_LIGHT.hemi * f * (1 - 0.3 * game.night) - hemi.intensity) * k;
   sun.intensity += (BASE_LIGHT.sun * f * (1 - 0.45 * game.night) - sun.intensity) * k;
   const spotOn = dimming && (game.mythIdx >= 0 || game.spotParrot);
-  spot.intensity += ((spotOn ? 90 : 0) - spot.intensity) * k;
+  spot.intensity += ((spotOn ? (game.spotParrot ? 26 : 90) : 0) - spot.intensity) * k;
   if (game.spotParrot) {
     kingRig.headWorld(spot.target.position);
     spot.position.copy(spot.target.position).add(tmpV.set(0.5, 4.5, 1.6));

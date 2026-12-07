@@ -470,7 +470,7 @@ html, body {
 @keyframes stamp { 0% { opacity: 0; transform: scale(2.4) rotate(-12deg); } 100% { opacity: 1; transform: scale(1) rotate(-12deg); } }
 
 /* 연출 중에는 위쪽 UI 를 살짝 숨긴다 */
-body.cinema #wallet, body.cinema #chain, body.cinema #rebuild, body.cinema #regBtn { opacity: 0; pointer-events: none; }
+body.cinema #wallet, body.cinema #chain, body.cinema #rebuild, body.cinema #regBtn, body.cinema #bottom { opacity: 0; pointer-events: none; }
 #wallet, #rebuild, #regBtn { transition: opacity 0.4s; }
 #chain { transition: opacity 0.4s, transform 0.15s; }
 #bottom { transition: opacity 0.3s; }

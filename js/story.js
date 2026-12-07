@@ -132,7 +132,7 @@ export function makeWindow(scene) {
 
   // 팝콘 행성 (엔딩)
   const planet = makePlanet();
-  planet.group.position.set(0.35, -0.2, 0.18);
+  planet.group.position.set(-0.5, -0.2, 0.18);
   planet.group.visible = false;
   g.add(planet.group);
 
