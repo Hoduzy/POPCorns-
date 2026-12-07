@@ -11,6 +11,19 @@ const G = -14;           // 중력 (보기 좋게 조정한 값)
 const KERNEL_R = 0.05;
 const POP_R = 0.1;
 
+// 안정화 설정
+const ANG_DAMP_AIR = 0.98;      // 공중에서 프레임마다 각속도에 곱하는 값 (60fps 기준)
+const ANG_DAMP_CONTACT = 0.85;  // 바닥이나 다른 알에 닿아 있을 때
+const SLEEP_LIN = 0.02;         // 이보다 느리고
+const SLEEP_ANG = 0.05;         // 이보다 덜 돌면서
+const SLEEP_TIME = 0.3;         // 이 시간(초) 동안 유지되면 잠든다
+const PUSH_MAX = 0.3;           // 한 번에 밀어내는 거리 = 겹친 거리의 30%
+const WAKE_IMPACT = 1.0;        // 잠든 알을 깨우는 충돌 속도
+const CONTACT_MARGIN = 1.04;    // 살짝 떨어져 있어도 4% 안이면 닿은 것으로 본다 (접촉 깜빡임 방지)
+const ANCHOR_DIST = 0.008;      // 보조 잠들기: 이 거리 안에서만 꼼지락거리며
+const ANCHOR_TIME = 0.6;        // 이 시간이 지나면 (각속도가 작을 때) 잠든다
+const STATIC_FRICTION = 0.3;    // 받쳐진 상태에서 이보다 느리면 멈춘다 (팝콘은 거칠어서 잘 안 미끄러짐)
+
 // 결정적인 의사 난수 (팝콘 모양 고정용)
 function rng(seed) {
   return () => {
@@ -69,6 +82,12 @@ export class Corn {
     this.shake = new Float32Array(N);
     this.grade = new Int8Array(N);
     this.dud = new Uint8Array(N);        // 1 이면 절대 터지지 않는 불발 알
+    this.sleep = new Uint8Array(N);      // 1 이면 잠든 상태: 위치·회전 고정, 물리 계산 제외
+    this.stillT = new Float32Array(N);   // 거의 멈춘 채로 지난 시간
+    this.contact = new Uint8Array(N);    // 이번 프레임에 바닥/벽/다른 알과 닿았는지
+    this.support = new Uint8Array(N);    // 이번 프레임에 아래에서 받쳐졌는지 (바닥 또는 아래 알)
+    this.anchor = new Float32Array(N * 3); // 보조 잠들기용 기준 위치
+    this.anchorT = new Float32Array(N);
     this.quat = Array.from({ length: N }, () => new THREE.Quaternion());
     this.ang = Array.from({ length: N }, () => new THREE.Vector3());
     this.collect = Array.from({ length: N }, () => ({ from: new THREE.Vector3(), to: new THREE.Vector3(), t: 0, delay: 0 }));
@@ -100,12 +119,15 @@ export class Corn {
     this.shake.fill(0);
     this.grade.fill(-1);
     this.dud.fill(0);
+    this.sleep.fill(0);
+    this.stillT.fill(0);
     this.scorch(0);
     this.writeMatrices(0);
   }
 
   spawn(i, p, v, dud = false) {
     this.state[i] = ST.KERNEL;
+    this.wake(i);
     this.dud[i] = dud ? 1 : 0;
     this.pos.set([p.x, p.y, p.z], i * 3);
     this.vel.set([v.x, v.y, v.z], i * 3);
@@ -114,12 +136,31 @@ export class Corn {
     this.ang[i].set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(12);
   }
 
+  wake(i) {
+    this.sleep[i] = 0;
+    this.stillT[i] = 0;
+    this.anchorT[i] = 0;
+    this.anchor[i * 3 + 1] = -100;
+  }
+
+  // 팬 크기가 바뀌는 등 바닥이 움직일 때 모두 깨운다
+  wakeAll() {
+    for (let i = 0; i < N; i++) this.wake(i);
+  }
+
+  get awakeCount() {
+    let n = 0;
+    for (let i = 0; i < N; i++) if ((this.state[i] === ST.KERNEL || this.state[i] === ST.POP) && !this.sleep[i]) n++;
+    return n;
+  }
+
   position(i, out = new THREE.Vector3()) {
     return out.set(this.pos[i * 3], this.pos[i * 3 + 1], this.pos[i * 3 + 2]);
   }
 
   pop(i, grade, color) {
     this.state[i] = ST.POP;
+    this.wake(i);
     this.grade[i] = grade;
     this.popT[i] = 0;
     this.shake[i] = 0;
@@ -141,6 +182,7 @@ export class Corn {
       const dy = this.pos[j * 3 + 1] - this.pos[i * 3 + 1];
       const d2 = dx * dx + dy * dy + dz * dz;
       if (d2 < 0.09 && d2 > 1e-6) {
+        this.wake(j); // 근처에서 터지면 잠든 알도 깬다
         const d = Math.sqrt(d2), f = (0.3 - d) * 6;
         this.vel[j * 3] += (dx / d) * f;
         this.vel[j * 3 + 1] += 0.6 * f;
@@ -155,6 +197,7 @@ export class Corn {
       if (this.state[i] !== ST.KERNEL) continue;
       const a = Math.random() * Math.PI * 2, d = Math.sqrt(Math.random()) * (PAN.innerBottomR - 0.14);
       const o = i * 3;
+      this.wake(i);
       this.vel[o] += (Math.cos(a) * d - this.pos[o]) * 5;
       this.vel[o + 2] += (Math.sin(a) * d - this.pos[o + 2]) * 5;
       this.vel[o + 1] += 0.8 + Math.random() * 0.6;
@@ -201,21 +244,51 @@ export class Corn {
   }
 
   step(dt, heat) {
+    if (dt <= 0) return;
     const sub = 2;
     const h = dt / sub;
+    this.contact.fill(0);
+    this.support.fill(0);
     for (let s = 0; s < sub; s++) this.substep(h, heat);
-    // 회전
+    // 회전 감쇠 + 잠들기
+    const frames = dt * 60; // 프레임 속도가 달라도 같은 감쇠가 되도록 60fps 기준으로 환산
+    const dampAir = Math.pow(ANG_DAMP_AIR, frames);
+    const dampContact = Math.pow(ANG_DAMP_CONTACT, frames);
+    const V = this.vel;
     for (let i = 0; i < N; i++) {
       if (this.state[i] !== ST.KERNEL && this.state[i] !== ST.POP) continue;
+      if (this.state[i] === ST.POP) this.popT[i] += dt;
+      if (this.sleep[i]) continue;
       const w = this.ang[i];
       const wl = w.length();
       if (wl > 1e-3) {
         this._q.setFromAxisAngle(this._v.copy(w).divideScalar(wl), wl * dt);
         this.quat[i].premultiply(this._q);
       }
-      const onFloor = this.pos[i * 3 + 1] - this.r[i] <= PAN.floor + 0.02;
-      w.multiplyScalar(onFloor ? Math.max(0, 1 - 5 * dt) : 1);
-      if (this.state[i] === ST.POP) this.popT[i] += dt;
+      w.multiplyScalar(this.contact[i] ? dampContact : dampAir);
+      const o = i * 3;
+      const lin = Math.sqrt(V[o] * V[o] + V[o + 1] * V[o + 1] + V[o + 2] * V[o + 2]);
+      // 받쳐진 상태에서만 잠든다 (공중에서 멈춘 순간 잠들지 않게)
+      const wl2 = w.length();
+      if (this.support[i] && lin < SLEEP_LIN && wl2 < SLEEP_ANG) {
+        this.stillT[i] += dt;
+      } else {
+        this.stillT[i] = 0;
+      }
+      // 보조: 밀고 밀리며 제자리에서 꼼지락거리기만 하는 경우도 잠재운다
+      const A = this.anchor;
+      const dx = this.pos[o] - A[o], dy = this.pos[o + 1] - A[o + 1], dz = this.pos[o + 2] - A[o + 2];
+      if (dx * dx + dy * dy + dz * dz > ANCHOR_DIST * ANCHOR_DIST) {
+        A[o] = this.pos[o]; A[o + 1] = this.pos[o + 1]; A[o + 2] = this.pos[o + 2];
+        this.anchorT[i] = 0;
+      } else {
+        this.anchorT[i] += dt;
+      }
+      if (this.stillT[i] >= SLEEP_TIME || (this.anchorT[i] >= ANCHOR_TIME && wl2 < SLEEP_ANG * 4)) {
+        this.sleep[i] = 1;
+        V[o] = V[o + 1] = V[o + 2] = 0;
+        w.set(0, 0, 0);
+      }
     }
     // 치우기
     for (let i = 0; i < N; i++) {
@@ -232,41 +305,57 @@ export class Corn {
   }
 
   substep(h, heat) {
-    const P = this.pos, V = this.vel, R = this.r, S = this.state;
+    const P = this.pos, V = this.vel, R = this.r, S = this.state, Z = this.sleep;
+    const C = this.contact, U = this.support;
+    const active = (k) => S[k] === ST.KERNEL || S[k] === ST.POP;
     for (let i = 0; i < N; i++) {
-      if (S[i] !== ST.KERNEL && S[i] !== ST.POP) continue;
+      if (!active(i)) continue;
       const o = i * 3;
-      V[o + 1] += G * h;
-      // 달궈진 팬 위의 알은 가끔 달그락
+      // 달궈진 팬 위의 알은 가끔 달그락 (알만, 팝콘은 아님)
       if (heat && S[i] === ST.KERNEL && Math.random() < 0.004) {
+        this.wake(i);
         V[o + 1] += 0.5 + Math.random() * 0.4;
         V[o] += (Math.random() - 0.5) * 0.4;
         V[o + 2] += (Math.random() - 0.5) * 0.4;
       }
+      if (Z[i]) continue; // 잠든 알은 고정
+      V[o + 1] += G * h;
       P[o] += V[o] * h; P[o + 1] += V[o + 1] * h; P[o + 2] += V[o + 2] * h;
     }
-    // 서로 밀어내기 (위치 보정 + 속도 감쇠)
+    // 서로 밀어내기: 한 번에 겹친 거리의 30%만, 회전은 건드리지 않는다
     for (let i = 0; i < N; i++) {
-      if (S[i] !== ST.KERNEL && S[i] !== ST.POP) continue;
+      if (!active(i)) continue;
       const oi = i * 3;
       for (let j = i + 1; j < N; j++) {
-        if (S[j] !== ST.KERNEL && S[j] !== ST.POP) continue;
+        if (!active(j)) continue;
+        if (Z[i] && Z[j]) continue; // 잠든 알끼리는 밀어내지 않는다
         const oj = j * 3;
         const dx = P[oj] - P[oi], dy = P[oj + 1] - P[oi + 1], dz = P[oj + 2] - P[oi + 2];
         const min = (R[i] + R[j]) * 0.92;
         const d2 = dx * dx + dy * dy + dz * dz;
-        if (d2 >= min * min || d2 < 1e-10) continue;
+        const near = min * CONTACT_MARGIN;
+        if (d2 >= near * near || d2 < 1e-10) continue;
         const d = Math.sqrt(d2);
         const nx = dx / d, ny = dy / d, nz = dz / d;
-        // 무거운(작은) 알이 덜 밀리도록 질량비
-        const mi = R[i] * R[i] * R[i], mj = R[j] * R[j] * R[j];
-        const wi = mj / (mi + mj), wj = mi / (mi + mj);
-        const pen = (min - d) * 0.8;
+        C[i] = C[j] = 1;
+        if (ny > 0.15) U[j] = 1; else if (ny < -0.15) U[i] = 1;
+        if (d >= min) continue; // 닿기만 했고 겹치지는 않음
+        const rv = (V[oj] - V[oi]) * nx + (V[oj + 1] - V[oi + 1]) * ny + (V[oj + 2] - V[oi + 2]) * nz;
+        // 세게 부딪히면 잠든 쪽을 깨운다
+        if ((Z[i] || Z[j]) && -rv > WAKE_IMPACT) { this.wake(i); this.wake(j); }
+        // 질량비 (작은 알이 덜 밀리게). 잠든 쪽은 움직이지 않는 받침으로 취급
+        let wi, wj;
+        if (Z[i]) { wi = 0; wj = 1; } else if (Z[j]) { wi = 1; wj = 0; } else {
+          const mi = R[i] * R[i] * R[i], mj = R[j] * R[j] * R[j];
+          wi = mj / (mi + mj); wj = mi / (mi + mj);
+        }
+        const pen = (min - d) * PUSH_MAX;
         P[oi] -= nx * pen * wi; P[oi + 1] -= ny * pen * wi; P[oi + 2] -= nz * pen * wi;
         P[oj] += nx * pen * wj; P[oj + 1] += ny * pen * wj; P[oj + 2] += nz * pen * wj;
-        const rv = (V[oj] - V[oi]) * nx + (V[oj + 1] - V[oi + 1]) * ny + (V[oj + 2] - V[oi + 2]) * nz;
+        // (위에서 이미 표시) 위에 올라탄 쪽은 받쳐진 것으로 → 층층이 쌓여도 잠들 수 있다
         if (rv < 0) {
-          const imp = -rv * 1.2;
+          // 다가오는 속도만 없앤다 (튕김 없음 → 떨림 방지)
+          const imp = -rv;
           V[oi] -= nx * imp * wi; V[oi + 1] -= ny * imp * wi; V[oi + 2] -= nz * imp * wi;
           V[oj] += nx * imp * wj; V[oj + 1] += ny * imp * wj; V[oj + 2] += nz * imp * wj;
         }
@@ -274,27 +363,37 @@ export class Corn {
     }
     // 팬 바닥과 벽
     for (let i = 0; i < N; i++) {
-      if (S[i] !== ST.KERNEL && S[i] !== ST.POP) continue;
+      if (!active(i) || Z[i]) continue;
       const o = i * 3, r = R[i];
-      if (P[o + 1] - r < PAN.floor) {
-        P[o + 1] = PAN.floor + r;
+      if (P[o + 1] - r <= PAN.floor + 0.002) {
+        P[o + 1] = Math.max(P[o + 1], PAN.floor + r);
         if (V[o + 1] < 0) V[o + 1] = V[o + 1] < -0.8 ? -V[o + 1] * 0.32 : 0;
         const f = Math.max(0, 1 - 7 * h);
         V[o] *= f; V[o + 2] *= f;
+        C[i] = 1;
+        U[i] = 1;
       }
       const rr = Math.hypot(P[o], P[o + 2]);
-      const lim = panInnerRadius(P[o + 1] - r * 0.6) - r;
+      const wy = P[o + 1] - r * 0.6;
+      const lim = panInnerRadius(wy) - r;
       if (rr > lim && rr > 1e-6) {
-        const nx = P[o] / rr, nz = P[o + 2] / rr;
-        P[o] = nx * lim; P[o + 2] = nz * lim;
-        const vr = V[o] * nx + V[o + 2] * nz;
-        if (vr > 0) { V[o] -= nx * vr * 1.35; V[o + 2] -= nz * vr * 1.35; }
-        // 경사진 벽은 아래로 미끄러지게
-        if (P[o + 1] - r < PAN.floor + 0.3) { V[o] -= nx * 0.6 * h * 10; V[o + 2] -= nz * 0.6 * h * 10; }
+        const ux = P[o] / rr, uz = P[o + 2] / rr;
+        P[o] = ux * lim; P[o + 2] = uz * lim;
+        // 경사진 벽은 비탈면: 안쪽-위를 향하는 법선으로 받쳐 준다 (테두리 위는 수직 벽)
+        const k = wy < PAN.rimY ? (PAN.innerRimR - PAN.innerBottomR) / (PAN.rimY - PAN.floor) : 0;
+        const inv = 1 / Math.sqrt(1 + k * k);
+        const nx = -ux * inv, ny = k * inv, nz = -uz * inv; // 벽에서 팬 안쪽으로 향하는 법선
+        const vn = V[o] * nx + V[o + 1] * ny + V[o + 2] * nz;
+        if (vn < 0) { V[o] -= nx * vn; V[o + 1] -= ny * vn; V[o + 2] -= nz * vn; }
+        C[i] = 1;
+        if (k > 0) U[i] = 1;
       }
-      // 거의 멈춘 알은 재우기
-      const sp = V[o] * V[o] + V[o + 1] * V[o + 1] + V[o + 2] * V[o + 2];
-      if (sp < 0.004) { V[o] *= 0.8; V[o + 2] *= 0.8; }
+      // 받쳐진 상태의 느린 미끄러짐은 정지 마찰로 멈춘다
+      if (U[i]) {
+        const sp = Math.sqrt(V[o] * V[o] + V[o + 1] * V[o + 1] + V[o + 2] * V[o + 2]);
+        if (sp < STATIC_FRICTION) { V[o] = 0; V[o + 1] = 0; V[o + 2] = 0; }
+        else { const f = Math.max(0, 1 - 8 * h); V[o] *= f; V[o + 2] *= f; }
+      }
       // 공기 저항
       V[o] *= 1 - 0.3 * h; V[o + 2] *= 1 - 0.3 * h;
     }

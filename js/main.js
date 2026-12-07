@@ -389,6 +389,7 @@ function applyUpgrades(changed = null) {
     sparkles.burst(new THREE.Vector3(0, PAN.rimY + 0.2, 0), '#ffe7a0', 30, 2.2, 0.9);
   } else {
     setPanSize(K.pan, ps, pd);
+    corn.wakeAll();
   }
   // 불꽃 + 점화 도구
   styleFlames(K.flames, UP.fire.flames[save.fire], PAN.scale);
@@ -429,6 +430,7 @@ function updateUpgradeAnims(dt) {
     const k = Math.min(1, a.t / 0.7);
     const e = ease.outBack(k);
     setPanSize(K.pan, a.s0 + (a.s1 - a.s0) * e, a.d0 + (a.d1 - a.d0) * e);
+    corn.wakeAll(); // 바닥이 움직이니 잠든 팝콘도 다시 자리 잡게
     styleFlames(K.flames, UP.fire.flames[save.fire], PAN.scale);
     if (k >= 1) game.panAnim = null;
   }
