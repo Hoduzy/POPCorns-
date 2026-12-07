@@ -1,4 +1,5 @@
 // Web Audio API 로만 합성하는 효과음 (오디오 파일 없음)
+// 등급 효과음(sparkle/ding/chord/choir/musicBox)의 r 인자는 조옮김 배율: 연쇄 음높이에 맞춘다
 export class Sfx {
   constructor() {
     this.ctx = null;
@@ -62,28 +63,74 @@ export class Sfx {
     return o;
   }
 
-  // 톡! (pitch 는 연쇄할수록 올라간다)
-  pop(pitch = 1, vol = 1) {
+  // 연쇄 박자의 "딱": 사인파(어택 3ms, 디케이 90ms) + 아주 짧은 노이즈 클릭
+  beat(hz, vol = 1) {
     if (!this.ok) return;
-    const t = this.now + Math.random() * 0.01;
-    const n = this.noiseSrc(t, 0.08);
-    const bp = this.ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.value = (1100 + Math.random() * 500) * pitch;
-    bp.Q.value = 2.5;
-    const g = this.ctx.createGain();
-    this.env(g, t, 0.002, 0.9 * vol, 0.06);
-    n.connect(bp).connect(g).connect(this.master);
-    // 짧은 몸통 소리
+    const t = this.now;
+    // 몸통: 살짝 위에서 떨어지며 자리 잡는 사인파 → 탄력 있는 느낌
     const o = this.ctx.createOscillator();
     o.type = 'sine';
-    o.frequency.setValueAtTime(520 * pitch, t);
-    o.frequency.exponentialRampToValueAtTime(160 * pitch, t + 0.05);
-    const g2 = this.ctx.createGain();
-    this.env(g2, t, 0.002, 0.45 * vol, 0.05);
-    o.connect(g2).connect(this.master);
+    o.frequency.setValueAtTime(hz * 1.04, t);
+    o.frequency.exponentialRampToValueAtTime(hz, t + 0.02);
+    const g = this.ctx.createGain();
+    this.env(g, t, 0.003, 0.42 * vol, 0.09);
+    o.connect(g).connect(this.master);
     o.start(t);
-    o.stop(t + 0.1);
+    o.stop(t + 0.12);
+    // 배음 한 겹 (옥타브 위, 아주 짧게)
+    const o2 = this.ctx.createOscillator();
+    o2.type = 'sine';
+    o2.frequency.value = hz * 2;
+    const g2 = this.ctx.createGain();
+    this.env(g2, t, 0.002, 0.1 * vol, 0.04);
+    o2.connect(g2).connect(this.master);
+    o2.start(t);
+    o2.stop(t + 0.06);
+    // 타격 클릭: 6ms 노이즈
+    const n = this.noiseSrc(t, 0.012);
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 3200;
+    bp.Q.value = 1.2;
+    const gn = this.ctx.createGain();
+    this.env(gn, t, 0.0008, 0.55 * vol, 0.006);
+    n.connect(bp).connect(gn).connect(this.master);
+  }
+
+  // 맨 위 음에 닿은 뒤 매 박자에 얹는 작은 "찰랑"
+  chime(hz) {
+    if (!this.ok) return;
+    const t = this.now + 0.01;
+    this.tone('sine', hz * 3, t, 0.002, 0.045, 0.12);
+    this.tone('sine', hz * 4.02, t + 0.012, 0.002, 0.03, 0.09);
+  }
+
+  // 연쇄가 끊길 때 낮은 "퐁"
+  pong() {
+    if (!this.ok) return;
+    const t = this.now;
+    const o = this.ctx.createOscillator();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(196, t);
+    o.frequency.exponentialRampToValueAtTime(118, t + 0.22);
+    const g = this.ctx.createGain();
+    this.env(g, t, 0.006, 0.32, 0.3);
+    o.connect(g).connect(this.master);
+    o.start(t);
+    o.stop(t + 0.4);
+  }
+
+  // 신기록 팡파르
+  fanfare() {
+    if (!this.ok) return;
+    const t = this.now + 0.02;
+    const notes = [[523.25, 0, 0.12], [659.25, 0.1, 0.12], [783.99, 0.2, 0.12], [1046.5, 0.32, 0.5]];
+    notes.forEach(([f, dt, d]) => {
+      this.tone('sawtooth', f, t + dt, 0.01, 0.05, d);
+      this.tone('triangle', f, t + dt, 0.008, 0.14, d + 0.1);
+    });
+    this.tone('triangle', 783.99, t + 0.32, 0.01, 0.08, 0.6);
+    this.tone('triangle', 659.25, t + 0.32, 0.01, 0.06, 0.6);
   }
 
   // 라이터 딸깍
@@ -162,34 +209,34 @@ export class Sfx {
   }
 
   // 버터: 작은 반짝임
-  sparkle() {
+  sparkle(r = 1) {
     if (!this.ok) return;
     const t = this.now + 0.03;
-    for (let i = 0; i < 3; i++) this.tone('sine', 3200 + i * 700 + Math.random() * 300, t + i * 0.04, 0.003, 0.08, 0.15);
+    for (let i = 0; i < 3; i++) this.tone('sine', (3200 + i * 700 + Math.random() * 300) * r, t + i * 0.04, 0.003, 0.08, 0.15);
   }
 
   // 레어: 맑은 띠링
-  ding() {
+  ding(r = 1) {
     if (!this.ok) return;
     const t = this.now + 0.02;
-    [[1568, 0], [2093, 0.09]].forEach(([f, dt]) => {
+    [[1568 * r, 0], [2093 * r, 0.09]].forEach(([f, dt]) => {
       this.tone('sine', f, t + dt, 0.004, 0.28, 1.1);
       this.tone('sine', f * 2.76, t + dt, 0.002, 0.05, 0.4);
     });
   }
 
   // 에픽: 화음
-  chord() {
+  chord(r = 1) {
     if (!this.ok) return;
     const t = this.now + 0.02;
-    [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {
+    [523.25, 659.25, 783.99, 1046.5].map((f) => f * r).forEach((f, i) => {
       this.tone('triangle', f, t + i * 0.035, 0.02, 0.16, 1.3);
       this.tone('sine', f * 2, t + i * 0.035, 0.01, 0.04, 0.8);
     });
   }
 
   // 전설: 합창 같은 "아—" 화음
-  choir() {
+  choir(r = 1) {
     if (!this.ok) return;
     const t = this.now + 0.02;
     const out = this.ctx.createGain();
@@ -209,7 +256,7 @@ export class Sfx {
       return bp;
     });
     out.connect(this.master);
-    [261.63, 329.63, 392.0, 523.25, 659.25].forEach((f) => {
+    [261.63, 329.63, 392.0, 523.25, 659.25].map((f) => f * r).forEach((f) => {
       for (const det of [-9, 0, 8]) {
         const o = this.ctx.createOscillator();
         o.type = 'sawtooth';
@@ -229,16 +276,16 @@ export class Sfx {
       }
     });
     // 반짝이는 종소리 위에 얹기
-    [1046.5, 1318.5, 1568].forEach((f, i) => this.tone('sine', f, t + 0.1 + i * 0.12, 0.005, 0.12, 1.2));
+    [1046.5, 1318.5, 1568].forEach((f, i) => this.tone('sine', f * r, t + 0.1 + i * 0.12, 0.005, 0.12, 1.2));
   }
 
   // 신화: 오르골
-  musicBox() {
+  musicBox(r = 1) {
     if (!this.ok) return;
     const t = this.now + 0.05;
     const notes = [76, 79, 84, 83, 79, 76, 81, 79, 84, 88]; // MIDI
     notes.forEach((m, i) => {
-      const f = 440 * Math.pow(2, (m - 69) / 12);
+      const f = 440 * Math.pow(2, (m - 69) / 12) * r;
       const tt = t + i * 0.2;
       this.tone('sine', f, tt, 0.002, 0.3, 1.0);
       this.tone('sine', f * 4.02, tt, 0.001, 0.06, 0.25);

@@ -15,10 +15,32 @@ export const CONFIG = {
   FIRE_DURATION: 8,           // 불이 켜져 있는 시간(초)
   FIRE_FADE: 1.5,             // 마지막에 불꽃이 줄어드는 시간(초)
   DUD_CHANCE: 0.15,           // 쏟을 때 알이 불발 알이 될 확률
-  POP_CHANCE_PER_TICK: 0.05,  // 틱마다 각 알이 터질 확률
-  TICK_INTERVAL: 0.3,         // 터짐 판정 간격(초)
-  CHAIN_CHANCE: 0.35,         // 연쇄 반경 안의 알이 따라 터질 확률
+
+  // 연쇄: 대기열 + 박자 + 펜타토닉 (CLAUDE.md 참고)
+  IGNITE_INTERVAL: 2.5,       // 불이 켜져 있는 동안 이 간격마다 알 1개가 자연 점화
+  FIRST_IGNITE: 0.8,          // 불이 켜진 뒤 첫 점화까지(초)
+  CHAIN_CHANCE: 0.35,         // 터진 알 주변 반경 안의 알이 대기열에 들어갈 확률
   CHAIN_RADIUS: 0.14,         // 연쇄 반경
+  BEAT_START: 0.28,           // 연쇄 1번째 박자 간격(초)
+  BEAT_DECAY: 0.93,           // 연쇄가 하나 늘 때마다 간격에 곱하는 값
+  BEAT_MIN: 0.055,            // 박자 간격 최솟값(초)
+  QUEUE_SPEEDUP: 0.02,        // 대기열 1개당 추가로 빨라지는 비율
+  QUEUE_SPEEDUP_MAX: 0.4,     // 대기열로 빨라지는 최대치 (간격 × 0.6 까지)
+  SWELL_PORTION: 0.6,         // 박자 간격 중 터지기 직전 부풀기 구간 비율
+  SWELL_SCALE: 1.35,          // 부풀기 최대 배율
+  HITSTOP_MS: 25,             // 터지는 순간 게임 시간 멈춤(ms)
+  HITSTOP_LONG_MS: 35,        // 연쇄 10 이상일 때
+  SHAKE_BASE: 0.004,          // 박자마다 화면 흔들림 진폭
+  SHAKE_PER_COMBO: 0.0004,    // 연쇄 1당 추가 진폭
+  SHAKE_MAX: 0.015,
+  ZOOM_FROM_COMBO: 5,         // 이 연쇄를 넘으면 카메라가 다가간다
+  ZOOM_STEP: 0.003,           // 박자마다 다가가는 비율 (0.3%)
+  ZOOM_MAX: 0.08,             // 최대 8%
+  ZOOM_RETURN: 0.6,           // 연쇄가 끝나고 돌아오는 시간(초)
+  BASE_NOTE_HZ: 261.6,        // 연쇄 1번째 음 (C4)
+  PENTATONIC: [0, 2, 4, 7, 9], // 도 레 미 솔 라 (반음 단위)
+  NOTE_OCTAVES: 3,            // 시작 음에서 이만큼 올라가면 (C7) 맨 위 두 음을 번갈아 낸다
+  COMBO_MILESTONES: [10, 25, 50, 100],
 
   // 등급별 코인: 일반, 버터, 레어, 에픽, 전설, 신화
   COINS: [1, 3, 15, 60, 400, 5000],
@@ -30,7 +52,8 @@ export const CONFIG = {
       names: ['성냥', '라이터', '토치', '가스버너', '화염방사기'],
       prices: [20, 80, 300, 1200],
       durationPerLevel: 2,       // 단계마다 FIRE_DURATION +2초
-      popChancePerLevel: 0.01,   // 단계마다 POP_CHANCE_PER_TICK +0.01
+      ignitePerLevel: 0.3,       // 단계마다 IGNITE_INTERVAL -0.3초
+      igniteMin: 1.0,            // IGNITE_INTERVAL 최솟값
       // 단계별 불꽃 모양: 바깥/안쪽/바닥빛 색, 퍼지는 정도, 높이
       flames: [
         { outer: 0xe0873c, inner: 0xffd27a, glow: 0xffa050, size: 0.94, height: 0.8 },
@@ -128,10 +151,11 @@ function writeSave() {
 }
 
 // 업그레이드 단계를 반영한 실제 수치
+const igniteInterval = (lv) => Math.max(UP.fire.igniteMin, CONFIG.IGNITE_INTERVAL - UP.fire.ignitePerLevel * lv);
 const stats = {};
 function computeStats() {
   stats.fireDuration = CONFIG.FIRE_DURATION + UP.fire.durationPerLevel * save.fire;
-  stats.popChance = CONFIG.POP_CHANCE_PER_TICK + UP.fire.popChancePerLevel * save.fire;
+  stats.igniteInterval = igniteInterval(save.fire);
   stats.dudChance = Math.max(0, CONFIG.DUD_CHANCE - UP.corn.dudPerLevel * save.corn);
   stats.rareMult = Math.pow(UP.corn.rareMultPerLevel, save.corn);
   stats.kernels = Math.min(N, UP.pan.kernels[save.pan]);
@@ -223,7 +247,7 @@ const ui = {
   fire: $('fireBtn'), intro: $('intro'), start: $('startBtn'), result: $('result'),
   again: $('againBtn'), list: $('resultList'), rChain: $('resultChain'), rDud: $('resultDud'),
   rPopped: $('resultPopped'), rDudInfo: $('resultDudInfo'),
-  chain: $('chain'), chainNow: $('chainNow'), chainMax: $('chainMax'),
+  chain: $('chain'), chainNow: $('chainNow'), chainMax: $('chainMax'), chainBest: $('chainBest'), record: $('record'),
   wallet: $('wallet'), walletNum: $('walletNum'), rCoins: $('resultCoins'),
   shopBtn: $('shopBtn'), shop: $('shop'), shopList: $('shopList'), shopCoins: $('shopCoins'),
   shopClose: $('shopClose'), resetSave: $('resetSave'),
@@ -317,9 +341,9 @@ function effectText(key, from, to) {
   const U = UP[key];
   if (key === 'fire') {
     const d = (l) => CONFIG.FIRE_DURATION + U.durationPerLevel * l;
-    const c = (l) => CONFIG.POP_CHANCE_PER_TICK + U.popChancePerLevel * l;
-    return to == null ? `불 ${d(from)}초 · 터질 확률 ${pct(c(from))}`
-      : `불 ${d(from)}초 → ${d(to)}초 · 터질 확률 ${pct(c(from))} → ${pct(c(to))}`;
+    const c = (l) => igniteInterval(l).toFixed(1);
+    return to == null ? `불 ${d(from)}초 · 점화 ${c(from)}초마다`
+      : `불 ${d(from)}초 → ${d(to)}초 · 점화 ${c(from)}초 → ${c(to)}초마다`;
   }
   if (key === 'pan') {
     return to == null ? `옥수수 ${U.kernels[from]}알` : `옥수수 ${U.kernels[from]}알 → ${U.kernels[to]}알 · 팬이 더 커져요`;
@@ -519,14 +543,20 @@ const game = {
   fireStart: 0,
   fireOn: false,
   scorchT: -1,
-  nextTick: 0,
+  nextIgnite: 0,
+  // 연쇄 대기열과 박자
+  chainQueue: [],   // 터질 차례를 기다리는 알 번호
+  inQueue: new Uint8Array(N),
+  front: null,      // 지금 박자를 기다리는 맨 앞 알 { i, grade, bait, wait, t }
+  combo: 0,         // 이번 연쇄에서 터진 수
+  lastBeat: 0,      // 마지막 박자 간격
+  pongAt: -1,       // 연쇄가 끝난 뒤 '퐁' 소리를 낼 시각
+  hitstop: 0,       // 남은 히트스톱(실제 초)
+  zoom: 0, zoomTarget: 0, zoomFrom: 0, zoomRetT: -1,
+  bestChain: 0,     // 역대 최고 연쇄 (따로 저장)
   lastEvent: 0,
-  scheduled: [],
-  sched: new Uint8Array(N),
   counts: [0, 0, 0, 0, 0, 0],
-  chainSize: [],
-  curChain: -1,
-  maxChain: 0,
+  maxChain: 0,      // 이번 판 최대 연쇄
   halos: new Array(N).fill(null),
   warnGlow: new Array(N).fill(null),
   lighterT: -1,
@@ -546,11 +576,13 @@ function resetRound() {
   glows.clear();
   game.halos.fill(null);
   game.warnGlow.fill(null);
-  game.scheduled.length = 0;
-  game.sched.fill(0);
+  game.chainQueue.length = 0;
+  game.inQueue.fill(0);
+  game.front = null;
+  game.combo = 0;
+  game.pongAt = -1;
+  game.zoomTarget = 0;
   game.counts.fill(0);
-  game.chainSize.length = 0;
-  game.curChain = -1;
   game.maxChain = 0;
   game.spawned = 0;
   game.mythIdx = -1;
@@ -596,43 +628,99 @@ function clearPan() {
   sfx.rustle();
 }
 
-// ---------------- 터짐 로직 ----------------
-function schedule(i, at, depth, chain) {
-  game.sched[i] = 1;
-  game.scheduled.push({ i, at, depth, chain, phase: 'pre' });
-}
-
+// ---------------- 터짐 로직: 대기열 + 박자 ----------------
+// 알이 터지면 주변 알이 대기열 뒤에 줄을 서고, 박자가 올 때마다 맨 앞 한 알만 터진다.
 const tmpV = new THREE.Vector3();
 const tmpC = new THREE.Color();
 
-function triggerKernel(e) {
-  // 등급을 정하고, 레어 이상/낚시는 0.5초 예고
-  const g = roll();
-  const bait = g === 0 && Math.random() < 0.03 / 0.7; // 전체의 약 3%
-  e.grade = g;
-  e.bait = bait;
-  if (g >= RARE || bait) {
-    e.phase = 'warn';
-    e.at = game.t + 0.5;
-    corn.shake[e.i] = 0.02;
-    const s = glows.get();
-    if (s) {
-      s.material.color.set(bait ? BAIT_COLOR : GRADES[g].glow);
-      s.userData.t = 0;
-      s.userData.rainbow = !!GRADES[g].rainbow && !bait;
-      game.warnGlow[e.i] = s;
-    }
-    sfx.warn(bait ? 1.3 : 1 + (g - RARE) * 0.15);
-    return false;
-  }
-  return true;
+// 연쇄 n번째(1부터)의 박자 간격
+function beatInterval(n, queueLen) {
+  const base = Math.max(CONFIG.BEAT_MIN, CONFIG.BEAT_START * Math.pow(CONFIG.BEAT_DECAY, n - 1));
+  return base * Math.max(1 - CONFIG.QUEUE_SPEEDUP_MAX, 1 - queueLen * CONFIG.QUEUE_SPEEDUP);
 }
 
-function popKernel(e) {
-  const i = e.i;
+// 연쇄 n번째(1부터)의 음: C 메이저 펜타토닉으로 한 칸씩, C7 에서 맨 위 두 음을 번갈아
+function chainNote(n) {
+  const P = CONFIG.PENTATONIC, L = P.length;
+  const top = CONFIG.NOTE_OCTAVES * L; // C7 의 칸 번호
+  let k = n - 1, capped = false;
+  if (k >= top) { capped = true; k = (k - top) % 2 === 0 ? top : top - 1; }
+  const semi = Math.floor(k / L) * 12 + P[k % L];
+  return { hz: CONFIG.BASE_NOTE_HZ * Math.pow(2, semi / 12), semi, capped };
+}
+
+function enqueue(i) {
+  if (game.inQueue[i] || corn.state[i] !== ST.KERNEL || corn.dud[i]) return;
+  if (game.front && game.front.i === i) return;
+  game.inQueue[i] = 1;
+  game.chainQueue.push(i);
+}
+
+// 자연 점화: 아직 안 터진 알 1개. 연쇄 중이면 같은 대기열 뒤에 붙어 콤보를 잇는다.
+function igniteRandom() {
+  const cand = [];
+  for (let i = 0; i < N; i++) {
+    if (corn.state[i] === ST.KERNEL && !corn.dud[i] && !game.inQueue[i] && !(game.front && game.front.i === i)) cand.push(i);
+  }
+  if (!cand.length) return;
+  const chainActive = game.front || game.chainQueue.length;
+  if (!chainActive) startChain();
+  enqueue(cand[Math.floor(Math.random() * cand.length)]);
+}
+
+function startChain() {
+  game.combo = 0;
+  updateChainUI(false);
+  game.pongAt = -1;
+  game.zoomRetT = -1;
+  game.zoomTarget = game.zoom;
+}
+
+// 맨 앞 알을 다음 박자에 맞춰 준비. 등급은 이때 정하고, 레어 이상/낚시는 0.5초 예고(박자를 잠깐 붙잡는다)
+function prepareFront() {
+  while (game.chainQueue.length) {
+    const i = game.chainQueue.shift();
+    game.inQueue[i] = 0;
+    if (corn.state[i] !== ST.KERNEL) continue;
+    const g = roll();
+    const bait = g === 0 && Math.random() < 0.03 / 0.7; // 전체의 약 3%
+    let wait = beatInterval(game.combo + 1, game.chainQueue.length);
+    if (g >= RARE || bait) {
+      wait = Math.max(wait, 0.5);
+      const s = glows.get();
+      if (s) {
+        s.material.color.set(bait ? BAIT_COLOR : GRADES[g].glow);
+        s.userData.t = 0;
+        s.userData.rainbow = !!GRADES[g].rainbow && !bait;
+        game.warnGlow[i] = s;
+      }
+      sfx.warn(bait ? 1.3 : 1 + (g - RARE) * 0.15);
+    }
+    corn.wake(i);
+    game.front = { i, grade: g, bait, wait, t: 0 };
+    game.lastBeat = wait;
+    return;
+  }
+}
+
+function updateFront(dt) {
+  const f = game.front;
+  if (!f) return;
+  if (corn.state[f.i] !== ST.KERNEL) { game.front = null; return; }
+  f.t += dt;
+  // 예고 부풀기: 박자 간격의 마지막 60% 동안 1.0 → 1.35, 살짝 떨림
+  const swellStart = f.wait * (1 - CONFIG.SWELL_PORTION);
+  const k = THREE.MathUtils.clamp((f.t - swellStart) / (f.wait - swellStart), 0, 1);
+  corn.swell[f.i] = 1 + (CONFIG.SWELL_SCALE - 1) * k * k;
+  if (!game.warnGlow[f.i]) corn.shake[f.i] = 0.006 * k;
+  if (f.t >= f.wait) {
+    game.front = null;
+    popKernel(f.i, f.grade, f.bait);
+  }
+}
+
+function popKernel(i, g, bait) {
   if (corn.state[i] !== ST.KERNEL) return;
-  game.sched[i] = 2;
-  const g = e.grade;
   const wg = game.warnGlow[i];
   if (wg) { glows.release(wg); game.warnGlow[i] = null; }
 
@@ -640,40 +728,47 @@ function popKernel(e) {
   tmpC.set(GRADES[g].color);
   corn.pop(i, g, tmpC);
 
+  game.combo++;
+  const n = game.combo;
   game.counts[g]++;
   game.lastEvent = game.t;
-  game.chainSize[e.chain] = (game.chainSize[e.chain] || 0) + 1;
-  game.curChain = e.chain;
-  const size = game.chainSize[e.chain];
-  if (size > game.maxChain) game.maxChain = size;
+  if (n > game.maxChain) game.maxChain = n;
   updateChainUI(true);
 
-  // 연쇄가 이어질수록 소리가 높아진다
-  const pitch = 1 + Math.min(e.depth, 14) * 0.065;
-  sfx.pop(pitch, g >= RARE ? 1 : 0.85);
+  // 소리: 펜타토닉 "딱" + 등급 효과음은 같은 음으로 조옮김해서 위에 겹친다
+  const note = chainNote(n);
+  const tr = Math.pow(2, (note.semi % 12) / 12);
+  sfx.beat(note.hz);
+  if (note.capped) sfx.chime(note.hz);
 
-  if (e.bait) {
+  // 타격감: 히트스톱, 흔들림, 카메라
+  game.hitstop = Math.max(game.hitstop, (n >= 10 ? CONFIG.HITSTOP_LONG_MS : CONFIG.HITSTOP_MS) / 1000);
+  game.shake = Math.max(game.shake, Math.min(CONFIG.SHAKE_MAX, CONFIG.SHAKE_BASE + (n - 1) * CONFIG.SHAKE_PER_COMBO));
+  if (n > CONFIG.ZOOM_FROM_COMBO) game.zoomTarget = Math.min(CONFIG.ZOOM_MAX, game.zoomTarget + CONFIG.ZOOM_STEP);
+  if (n >= 2) showComboPopup(p, n);
+
+  if (bait) {
     sfx.fizzle();
     sparkles.burst(p, '#8a7a60', 5, 0.8, 0.4);
   }
   switch (g) {
     case 1:
-      sfx.sparkle();
+      sfx.sparkle(tr);
       sparkles.burst(p, '#FFE7A0', 10, 1.4, 0.7);
       break;
     case RARE:
-      sfx.ding();
+      sfx.ding(tr);
       sparkles.burst(p, GRADES[g].glow, 14, 1.8, 0.9);
       addHalo(i, GRADES[g].glow, 0.55);
       break;
     case EPIC:
-      sfx.chord();
+      sfx.chord(tr);
       beams.spawn(new THREE.Vector3(p.x, PAN.floor, p.z), 0xa070ff, 6, 1.8);
       sparkles.burst(p, GRADES[g].glow, 20, 2, 1);
       addHalo(i, GRADES[g].glow, 0.7);
       break;
     case LEGEND:
-      sfx.choir();
+      sfx.choir(tr);
       game.slowUntil = game.realT + 0.6;
       game.shake = Math.max(game.shake, 0.12);
       sparkles.burst(p, GRADES[g].glow, 40, 2.6, 1.4);
@@ -681,7 +776,7 @@ function popKernel(e) {
       addHalo(i, GRADES[g].glow, 0.85);
       break;
     case MYTH:
-      sfx.musicBox();
+      sfx.musicBox(tr);
       game.dimUntil = game.realT + 1.5;
       game.mythIdx = i;
       sparkles.burst(p, '#ffffff', 50, 2.4, 1.6);
@@ -689,16 +784,89 @@ function popKernel(e) {
       break;
   }
 
-  // 연쇄: 반경 안의 알이 각각 CHAIN_CHANCE 확률로 0.15초 뒤 터진다 (불이 꺼진 뒤에는 새 연쇄 없음)
-  if (!game.fireOn) return;
-  const R2 = CONFIG.CHAIN_RADIUS * CONFIG.CHAIN_RADIUS;
-  for (let j = 0; j < N; j++) {
-    if (corn.state[j] !== ST.KERNEL || game.sched[j] || corn.dud[j]) continue;
-    const dx = corn.pos[j * 3] - p.x, dy = corn.pos[j * 3 + 1] - p.y, dz = corn.pos[j * 3 + 2] - p.z;
-    if (dx * dx + dy * dy + dz * dz < R2 && Math.random() < CONFIG.CHAIN_CHANCE) {
-      schedule(j, game.t + 0.15, e.depth + 1, e.chain);
+  // 연쇄: 반경 안의 안 터진 알이 각각 CHAIN_CHANCE 확률로 대기열 뒤에 선다 (불이 꺼진 뒤에는 추가 없음)
+  if (game.fireOn) {
+    const R2 = CONFIG.CHAIN_RADIUS * CONFIG.CHAIN_RADIUS;
+    for (let j = 0; j < N; j++) {
+      if (corn.state[j] !== ST.KERNEL || corn.dud[j] || game.inQueue[j]) continue;
+      const dx = corn.pos[j * 3] - p.x, dy = corn.pos[j * 3 + 1] - p.y, dz = corn.pos[j * 3 + 2] - p.z;
+      if (dx * dx + dy * dy + dz * dz < R2 && Math.random() < CONFIG.CHAIN_CHANCE) enqueue(j);
     }
   }
+  if (!game.chainQueue.length) endChain();
+}
+
+// 대기열이 비면 연쇄 끝: 기록 갱신, 마지막 박자 뒤 '퐁', 카메라 복귀
+function endChain() {
+  const n = game.combo;
+  game.pongAt = game.t + game.lastBeat;
+  game.zoomFrom = game.zoom;
+  game.zoomRetT = 0;
+  game.zoomTarget = 0;
+  if (n >= 2 && n > game.bestChain) {
+    const first = game.bestChain === 0 && n < 3; // 첫 판의 2연쇄 정도로는 호들갑 떨지 않기
+    game.bestChain = n;
+    saveBestChain();
+    if (!first) { showRecord(n); setTimeout(() => sfx.fanfare(), 120); }
+  }
+  updateChainUI(false);
+}
+
+const BEST_KEY = 'popcorns.bestChain.v1';
+try { game.bestChain = Math.max(0, Math.floor(Number(localStorage.getItem(BEST_KEY)) || 0)); } catch (e) { /* 무시 */ }
+function saveBestChain() {
+  try { localStorage.setItem(BEST_KEY, String(game.bestChain)); } catch (e) { /* 무시 */ }
+}
+
+function updateBeats(dt) {
+  // 자연 점화
+  if (game.fireOn && game.t >= game.nextIgnite) {
+    game.nextIgnite += stats.igniteInterval;
+    igniteRandom();
+  }
+  if (!game.front && game.chainQueue.length) prepareFront();
+  updateFront(dt);
+  if (game.pongAt > 0 && game.t >= game.pongAt) {
+    game.pongAt = -1;
+    if (!game.front && !game.chainQueue.length) sfx.pong();
+  }
+}
+
+// ---------------- 콤보 숫자 ----------------
+const popupLayer = document.getElementById('popups');
+const popupPool = [];
+for (let k = 0; k < 24; k++) {
+  const el = document.createElement('div');
+  el.className = 'combo';
+  popupLayer.appendChild(el);
+  popupPool.push(el);
+}
+let popupNext = 0;
+const projV = new THREE.Vector3();
+function comboTier(n) {
+  const M = CONFIG.COMBO_MILESTONES;
+  let t = 0;
+  for (let k = 0; k < M.length; k++) if (n >= M[k]) t = k + 1;
+  return t;
+}
+function showComboPopup(p, n) {
+  const el = popupPool[popupNext];
+  popupNext = (popupNext + 1) % popupPool.length;
+  projV.set(p.x, p.y + 0.2, p.z).project(camera);
+  const x = (projV.x * 0.5 + 0.5) * window.innerWidth;
+  const y = (-projV.y * 0.5 + 0.5) * window.innerHeight;
+  const milestone = CONFIG.COMBO_MILESTONES.includes(n);
+  const size = Math.min(64, 20 + Math.sqrt(n) * 4.5) * (milestone ? 1.7 : 1);
+  el.textContent = `×${n}`;
+  el.className = `combo tier${comboTier(n)}${milestone ? ' milestone' : ''}`;
+  el.style.left = `${x}px`;
+  el.style.top = `${y}px`;
+  el.style.fontSize = `${size}px`;
+  el.style.setProperty('--rot', `${(Math.random() - 0.5) * 16}deg`);
+  // 애니메이션 다시 시작
+  el.style.animation = 'none';
+  void el.offsetWidth;
+  el.style.animation = '';
 }
 
 function addHalo(i, color, size, rainbow = false) {
@@ -713,14 +881,24 @@ function addHalo(i, color, size, rainbow = false) {
 
 let chainBumpTimer = 0;
 function updateChainUI(bump) {
-  const now = game.curChain >= 0 ? game.chainSize[game.curChain] : 0;
+  const now = game.combo;
   ui.chainNow.textContent = now > 1 ? `×${now}` : now;
   ui.chainMax.textContent = game.maxChain;
+  ui.chainBest.textContent = game.bestChain;
   if (bump && now > 1) {
     ui.chain.classList.add('bump');
     clearTimeout(chainBumpTimer);
-    chainBumpTimer = setTimeout(() => ui.chain.classList.remove('bump'), 140);
+    chainBumpTimer = setTimeout(() => ui.chain.classList.remove('bump'), 90);
   }
+}
+let recordTimer = 0;
+function showRecord(n) {
+  ui.record.textContent = `신기록! ×${n}`;
+  ui.record.classList.remove('show');
+  void ui.record.offsetWidth;
+  ui.record.classList.add('show');
+  clearTimeout(recordTimer);
+  recordTimer = setTimeout(() => ui.record.classList.remove('show'), 2200);
 }
 
 function showResult() {
@@ -897,6 +1075,18 @@ function updateLighting(dt) {
   }
 }
 
+// 연쇄가 길어지면 카메라가 팬 쪽으로 다가가고, 끝나면 부드럽게 돌아온다
+function updateZoom(dt) {
+  if (game.zoomRetT >= 0) {
+    game.zoomRetT += dt;
+    const k = Math.min(1, game.zoomRetT / CONFIG.ZOOM_RETURN);
+    game.zoom = game.zoomFrom * (1 - ease.inOut(k));
+    if (k >= 1) game.zoomRetT = -1;
+  } else {
+    game.zoom += (game.zoomTarget - game.zoom) * Math.min(1, dt * 18);
+  }
+}
+
 // ---------------- 메인 루프 ----------------
 let last = performance.now();
 function frame(now) {
@@ -907,7 +1097,9 @@ function frame(now) {
   // 전설 등급 슬로모션 (0.6초)
   const targetScale = game.realT < game.slowUntil ? 0.22 : 1;
   game.timeScale += (targetScale - game.timeScale) * Math.min(1, realDt * 14);
-  const dt = realDt * game.timeScale;
+  let dt = realDt * game.timeScale;
+  // 히트스톱: 터지는 순간 게임 시간을 잠깐 멈춘다
+  if (game.hitstop > 0) { game.hitstop -= realDt; dt = 0; }
   game.t += dt;
   game.stateT += dt;
 
@@ -935,8 +1127,8 @@ function frame(now) {
         game.fireOn = true;
         game.fireStart = game.t;
         game.heatStart = game.t + 1.5;
-        game.nextTick = game.heatStart;
-        game.lastEvent = game.heatStart;
+        game.nextIgnite = game.t + CONFIG.FIRST_IGNITE;
+        game.lastEvent = game.t;
         setState('heating');
         setFire('지글지글…', false);
       }
@@ -948,30 +1140,10 @@ function frame(now) {
         if (remain <= 0) turnOff();
         else K.flames.target = Math.min(1, remain / CONFIG.FIRE_FADE);
       }
-      // TICK_INTERVAL 마다 각 알이 stats.popChance 확률로 터진다 (불이 켜져 있을 때만)
-      if (game.fireOn && game.t >= game.nextTick) {
-        game.nextTick += CONFIG.TICK_INTERVAL;
-        for (let i = 0; i < N; i++) {
-          if (corn.state[i] === ST.KERNEL && !game.sched[i] && !corn.dud[i] && Math.random() < stats.popChance) {
-            schedule(i, game.t, 0, game.chainSize.length);
-            game.chainSize.push(0);
-          }
-        }
-      }
-      // 예약된 터짐 처리
-      for (let k = game.scheduled.length - 1; k >= 0; k--) {
-        const e = game.scheduled[k];
-        if (game.t < e.at) continue;
-        if (corn.state[e.i] !== ST.KERNEL) { game.scheduled.splice(k, 1); continue; }
-        if (e.phase === 'pre') {
-          if (triggerKernel(e)) { popKernel(e); game.scheduled.splice(k, 1); }
-        } else {
-          popKernel(e);
-          game.scheduled.splice(k, 1);
-        }
-      }
+      // 자연 점화와 박자 (대기열 맨 앞 한 알씩)
+      updateBeats(dt);
       // 불이 꺼지고 예약된 연쇄까지 모두 끝나면 결과로
-      if (!game.fireOn && game.scheduled.length === 0) {
+      if (!game.fireOn && !game.front && game.chainQueue.length === 0 && game.pongAt < 0) {
         setState('cooling');
       }
       break;
@@ -1002,8 +1174,9 @@ function frame(now) {
 
   // 화면 흔들림
   game.shake *= Math.pow(0.02, realDt);
-  camera.position.copy(camBase);
-  if (game.shake > 0.002) {
+  updateZoom(realDt);
+  camera.position.copy(camBase).sub(camTarget).multiplyScalar(1 - game.zoom).add(camTarget);
+  if (game.shake > 0.001) {
     camera.position.x += (Math.random() - 0.5) * game.shake;
     camera.position.y += (Math.random() - 0.5) * game.shake;
   }
@@ -1019,4 +1192,4 @@ document.getElementById('loading').classList.add('hide');
 requestAnimationFrame(frame);
 
 // 디버그 핸들
-window.__game = { game, corn, sfx, K, showResult, save, stats, CONFIG, applyUpgrades, setWallet };
+window.__game = { game, corn, sfx, K, showResult, save, stats, CONFIG, applyUpgrades, setWallet, chainNote, beatInterval };

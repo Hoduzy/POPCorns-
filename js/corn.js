@@ -10,6 +10,7 @@ export const ST = { NONE: 0, KERNEL: 1, POP: 3, COLLECT: 4 };
 const G = -14;           // 중력 (보기 좋게 조정한 값)
 const KERNEL_R = 0.05;
 const POP_R = 0.1;
+const POP_GROW_TIME = 0.12;     // 팝콘이 생길 때 튕기듯 커지는 시간
 
 // 안정화 설정
 const ANG_DAMP_AIR = 0.98;      // 공중에서 프레임마다 각속도에 곱하는 값 (60fps 기준)
@@ -80,6 +81,7 @@ export class Corn {
     this.popT = new Float32Array(N);
     this.size = new Float32Array(N);
     this.shake = new Float32Array(N);
+    this.swell = new Float32Array(N).fill(1); // 터지기 직전 부풀기 배율 (알)
     this.grade = new Int8Array(N);
     this.dud = new Uint8Array(N);        // 1 이면 절대 터지지 않는 불발 알
     this.sleep = new Uint8Array(N);      // 1 이면 잠든 상태: 위치·회전 고정, 물리 계산 제외
@@ -117,6 +119,7 @@ export class Corn {
   reset() {
     this.state.fill(ST.NONE);
     this.shake.fill(0);
+    this.swell.fill(1);
     this.grade.fill(-1);
     this.dud.fill(0);
     this.sleep.fill(0);
@@ -164,6 +167,7 @@ export class Corn {
     this.grade[i] = grade;
     this.popT[i] = 0;
     this.shake[i] = 0;
+    this.swell[i] = 1;
     this.size[i] = 0.85 + Math.random() * 0.3 + (grade >= 3 ? 0.15 : 0);
     this.r[i] = POP_R * this.size[i];
     const x = this.pos[i * 3], z = this.pos[i * 3 + 2];
@@ -412,21 +416,30 @@ export class Corn {
         }
         let sc = 1;
         if (st === ST.COLLECT) sc = 1 - THREE.MathUtils.clamp((this.collect[i].t - this.collect[i].delay - 0.4) / 0.15, 0, 1);
-        s.set(KERNEL_R, KERNEL_R, KERNEL_R).multiplyScalar(sc);
+        s.set(KERNEL_R, KERNEL_R, KERNEL_R).multiplyScalar(sc * this.swell[i]);
         m.compose(v, this.quat[i], s);
         this.kernels.setMatrixAt(i, m);
         this.popcorn.setMatrixAt(i, this._zero);
       } else if (st === ST.POP || st === ST.COLLECT) {
-        let sc;
+        let sc, stretch = 1;
         if (st === ST.POP) {
-          // 0.18초 동안 오버슈트하며 부풀기
-          const k = Math.min(1, this.popT[i] / 0.18);
-          sc = k < 1 ? 0.3 + 0.7 * (1 - Math.pow(1 - k, 3)) * (1 + Math.sin(k * Math.PI) * 0.35) : 1;
+          // 스쿼시 앤 스트레치: 0.12초 동안 0.6 → 1.25 → 1.0, 커질 때는 위로 늘어나고 돌아올 때는 납작하게
+          const k = Math.min(1, this.popT[i] / POP_GROW_TIME);
+          if (k < 0.45) {
+            const a = k / 0.45;
+            sc = 0.6 + 0.65 * (1 - (1 - a) * (1 - a));
+            stretch = 1 + 0.22 * Math.sin(a * Math.PI * 0.5);
+          } else {
+            const a = (k - 0.45) / 0.55;
+            sc = 1.25 - 0.25 * a * a * (3 - 2 * a);
+            stretch = 1 + 0.22 * Math.cos(a * Math.PI * 0.5) - 0.16 * Math.sin(a * Math.PI);
+          }
         } else {
           sc = 1 - THREE.MathUtils.clamp((this.collect[i].t - this.collect[i].delay - 0.4) / 0.15, 0, 1) * 0.9;
         }
         const base = 0.115 * this.size[i] * sc;
-        s.set(base, base * 0.92, base);
+        const side = 1 / Math.sqrt(stretch); // 부피를 대략 유지
+        s.set(base * side, base * 0.92 * stretch, base * side);
         m.compose(v, this.quat[i], s);
         this.popcorn.setMatrixAt(i, m);
         this.kernels.setMatrixAt(i, this._zero);
