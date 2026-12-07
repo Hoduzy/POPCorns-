@@ -34,10 +34,16 @@ export const STORY_TEXT = {
   },
   newResident: ['새 백성이 등록되었노라.', '오오, 너도 팝콘이 됐구나.'],
 
+  // 판이 끝나면 못 터진 알을 앵무새가 쪼아 먹는다
+  eat: {
+    lines: ['역시나 쓰군.', '…왜 먹었지 나.', '퉤. 아니, 삼켰다.', '이건 행성 시민권 박탈감이다.', '맛없다. 하나 더.'],
+    many: '너 일부러 그러지?',   // 못 터진 알이 EAT_MANY 개 이상
+    none: '…없네.',              // 못 터진 알이 0개
+  },
+
   // 판 종료 막말 평가 (해당하는 것 중 랜덤)
   roast: {
     plain: ['평범하군. 너처럼.', '이걸로는 행성 화장실도 못 짓는다.'],   // 일반 팝콘이 절반 이상
-    duds: ['이 썩은 알들은 뭐냐.'],                                     // 불발 알 5개 이상 → 창밖으로 던짐
     chain: ['제법이군. 기사 작위를 주마. 농담이다.'],                     // 최장 연쇄 10 이상
     epic: ['흐흑… 우리 백성이 돌아왔다…'],                               // 에픽 이상
     myth: ['엄마아아아!!!'],                                            // 신화 = 앵무새 엄마
@@ -82,8 +88,19 @@ export const CONFIG = {
   // 튜토리얼 (첫 3판)
   TUTORIAL_KERNELS: 12,       // 1판 옥수수알
   TUTORIAL_MIN_CHAIN: 3,      // 1판 첫 연쇄는 최소 이만큼 보장
-  DUD_ROAST_MIN: 5,           // 불발 알이 이 이상이면 "썩은 알" 막말 + 던지기
-  DUD_THROW_MAX: 5,           // 한 번에 던지는 최대 개수
+  // 판 끝: 못 터진 알 먹기
+  EAT_PECK_MAX: 8,            // 하나씩 쪼아 먹는 최대 개수 (나머지는 한 번에 쓸어 먹기)
+  EAT_PECK_TIME: 0.25,        // 알 하나 쪼아 먹는 시간(초)
+  EAT_MANY: 10,               // 이 이상이면 "너 일부러 그러지?"
+
+  // 판 끝: 수확 = 행성 건설
+  HARVEST_LIFT_TIME: 1.2,     // 창문 쪽으로 카메라가 올라가는 시간(초)
+  HARVEST_GAP: 0.03,          // 팝콘이 하나씩 떠오르는 간격(초)
+  HARVEST_FLY_TIME: 0.85,     // 팝콘 하나가 행성까지 날아가는 시간(초)
+  HARVEST_TOTAL_MAX: 3,       // 전체 날아가기가 이 시간 안에 끝나도록 간격을 줄인다(초)
+  PLANET_MIN: 0.15,           // 행성 크기: 재건율 0% → 0.15배
+  PLANET_MAX: 1.0,            //            재건율 100% → 1.0배
+  PLANET_RESIDENTS_MAX: 120,  // 행성 표면에 저장하는 레어 이상 주민 수
   CHAIN_ROAST_MIN: 10,        // 최장 연쇄 이 이상이면 기사 작위 막말
 
   // 연쇄: 대기열 + 박자 + 펜타토닉 (CLAUDE.md 참고)
@@ -200,7 +217,8 @@ function roll() {
 // ---------------- 저장 / 업그레이드 단계 ----------------
 // coins: 지금 가진 해바라기씨, earned: 지금까지 번 합계(재건율), rounds: 끝낸 판 수,
 // introSeen: 오프닝 봤는지, reg: 주민등록부(등급별 0/1), regIntro: 등록부 첫 소개 했는지, ended: 엔딩 봤는지
-const save = { coins: 0, fire: 0, pan: 0, corn: 0, bags: 0, earned: 0, rounds: 0, introSeen: false, reg: [0, 0, 0, 0, 0, 0], regIntro: false, ended: false };
+// planet: 팝콘 행성 { size: 크기 배율, res: [[등급, x, y, z], ...] 표면에 남은 레어 이상 주민 }
+const save = { coins: 0, fire: 0, pan: 0, corn: 0, bags: 0, earned: 0, rounds: 0, introSeen: false, reg: [0, 0, 0, 0, 0, 0], regIntro: false, ended: false, planet: { size: 0, res: [] } };
 const UP = CONFIG.upgrades;
 const maxLevel = (key) => UP[key].names.length - 1;
 
@@ -220,6 +238,15 @@ function loadSave() {
       save.regIntro = !!d.regIntro;
       save.ended = !!d.ended;
       if (Array.isArray(d.reg)) save.reg = save.reg.map((_, k) => (d.reg[k] ? 1 : 0));
+      if (d.planet && typeof d.planet === 'object') {
+        save.planet.size = Math.max(0, Number(d.planet.size) || 0);
+        if (Array.isArray(d.planet.res)) {
+          save.planet.res = d.planet.res
+            .filter((r) => Array.isArray(r) && r.length === 4 && r.every((v) => Number.isFinite(Number(v))))
+            .slice(-CONFIG.PLANET_RESIDENTS_MAX)
+            .map((r) => [THREE.MathUtils.clamp(Math.floor(r[0]), 2, 5), +r[1], +r[2], +r[3]]);
+        }
+      }
     }
   } catch (e) {
     console.warn('저장 불러오기 실패', e);
@@ -239,6 +266,8 @@ const panCapacity = (lv = save.pan) => Math.min(N, UP.pan.capacity[lv]);
 const bagKernels = (bags = save.bags) => CONFIG.START_KERNELS + CONFIG.bag.perBuy * bags;
 const bagPrice = () => Math.round(CONFIG.bag.basePrice * Math.pow(CONFIG.bag.priceMult, save.bags));
 const bagFull = () => bagKernels() >= panCapacity();
+// 재건율(누적 해바라기씨 / 목표)에 따른 행성 크기
+const planetSizeFor = (earned) => CONFIG.PLANET_MIN + (CONFIG.PLANET_MAX - CONFIG.PLANET_MIN) * Math.min(1, earned / CONFIG.GOAL_SEEDS);
 const stats = {};
 function computeStats() {
   stats.fireDuration = CONFIG.FIRE_DURATION + UP.fire.durationPerLevel * save.fire;
@@ -524,6 +553,7 @@ function openShop() {
   ui.shop.classList.add('show');
   ui.shopBtn.classList.remove('glow');
   kingBubble.clear();
+  returnCamera();
   game.keeperIn = 0;
   keeperSay(STORY_TEXT.shop.greet);
   sfx.paper();
@@ -768,6 +798,8 @@ const game = {
   endingPending: false,
   spotParrot: false,
   held: -1,            // 앵무새가 물고 있는 알
+  liftAnim: null,      // 카메라가 팬 시점으로 돌아오는 중 { from, to, t, dur }
+  res: { popped: 0, left: 0, duds: 0, earned: 0 }, // 이번 판 집계 (수확 전에)
   keeperIn: 1,
 };
 
@@ -831,15 +863,13 @@ function turnOff() {
   setFire('불 끄는 중…', false);
 }
 
+// 다시 하기: 팝콘은 행성으로, 남은 알은 앵무새 뱃속으로 갔으니 바로 다음 판
 function clearPan() {
-  const bowlTop = K.bowl.position.clone().add(new THREE.Vector3(0, 0.2, 0));
-  corn.startCollect(bowlTop);
   glows.clear();
   game.halos.fill(null);
   game.warnGlow.fill(null);
-  setState('clearing');
-  setFire('팬 비우는 중…', false);
-  sfx.rustle();
+  returnCamera();
+  startRound();
 }
 
 // ---------------- 터짐 로직: 대기열 + 박자 ----------------
@@ -1143,12 +1173,19 @@ function showRecord(n) {
   recordTimer = setTimeout(() => ui.record.classList.remove('show'), 2200);
 }
 
-function showResult() {
+// 판 결과 집계 (수확 연출 전에, 팬에 남은 상태로)
+function tallyRound() {
   let popped = 0, left = 0, duds = 0;
   for (let i = 0; i < N; i++) {
     if (corn.state[i] === ST.POP) popped++;
     else if (corn.state[i] === ST.KERNEL) { left++; if (corn.dud[i]) duds++; }
   }
+  const earned = game.counts.reduce((a, n, k) => a + n * CONFIG.COINS[k], 0);
+  game.res = { popped, left, duds, earned };
+}
+
+function showResult() {
+  const { popped, left, duds, earned } = game.res;
   ui.list.innerHTML = GRADES.map((g, k) => {
     const n = game.counts[k];
     const dot = g.rainbow ? 'class="dot rainbow"' : `class="dot" style="background:${g.color}"`;
@@ -1156,8 +1193,7 @@ function showResult() {
       + `<span class="cnt" data-k="${k}">0</span><span class="rate">×${CONFIG.COINS[k]}</span>`
       + `<b class="earn" data-k="${k}">0</b></li>`;
   }).join('');
-  // 해바라기씨 정산: 바로 저장하고, 화면에서는 촤라락 올라가게 (결과 메모가 뜰 때)
-  const earned = game.counts.reduce((a, n, k) => a + n * CONFIG.COINS[k], 0);
+  // 해바라기씨 정산: 바로 저장하고, 화면에서는 촤라락 올라가게
   game.resultInfo = { before: save.coins, earned };
   save.coins += earned;
   save.earned += earned;
@@ -1169,23 +1205,31 @@ function showResult() {
   ui.rPopped.textContent = popped;
   ui.rDud.textContent = left;
   ui.rDudInfo.textContent = `불발 알 ${duds}개 · 시간 안에 못 터진 알 ${left - duds}개`;
-  game.scorchT = 0; // 불발 알이 그을린 색으로 서서히 바뀐다
   ui.shopBtn.disabled = false;
   setState('result');
   setFire('다 됐어요!', false);
 
-  // 꼬꼬마 3세의 한마디 (튜토리얼 대사 또는 막말 평가)
-  const R = resultReaction(popped, duds);
-  if (R.kind === 'myth') playMythCry(R.line);
-  else if (R.kind === 'duds') playDudThrow(R.line);
+  // 결과창 → 꼬꼬마 3세의 평가 → 카메라가 팬 시점으로
+  revealResult();
+  const R = resultReaction(popped);
+  if (R.kind === 'myth') playMythCry(R.line, afterRoast);
   else {
-    revealResult();
-    kingSay(R.line, { hold: 4 });
-    if (R.shopHint) {
-      ui.shopBtn.classList.add('glow');
-      setTimeout(() => sfx.sparkleUi(), 400);
-    }
+    setTimeout(() => {
+      if (game.state !== 'result') return;
+      kingSay(R.line, { hold: 3, done: afterRoast });
+      if (R.shopHint) {
+        ui.shopBtn.classList.add('glow');
+        setTimeout(() => sfx.sparkleUi(), 400);
+      }
+    }, 500);
   }
+}
+
+// 평가가 끝나면 카메라를 팬 쪽으로 (엔딩 조건이면 엔딩)
+function afterRoast() {
+  if (game.state !== 'result') return;
+  if (game.endingPending && !payout && !game.cine) { startEnding(); return; }
+  returnCamera();
 }
 
 // 결과 메모를 띄우고 정산 시작
@@ -1195,7 +1239,7 @@ function revealResult() {
   startPayout(game.resultInfo.before, game.resultInfo.earned);
 }
 
-function resultReaction(popped, duds) {
+function resultReaction(popped) {
   const T = STORY_TEXT;
   if (save.rounds === 1) return { line: T.tutorial.round1End };
   if (save.rounds === 2) return { line: T.tutorial.round2End, shopHint: true };
@@ -1204,7 +1248,6 @@ function resultReaction(popped, duds) {
   const c = [];
   if (game.counts[EPIC] + game.counts[LEGEND] > 0) c.push({ line: pick(T.roast.epic) });
   if (game.maxChain >= CONFIG.CHAIN_ROAST_MIN) c.push({ line: pick(T.roast.chain) });
-  if (duds >= CONFIG.DUD_ROAST_MIN) c.push({ kind: 'duds', line: pick(T.roast.duds) });
   if (game.counts[0] >= popped / 2) c.push({ line: pick(T.roast.plain) });
   if (!c.length) c.push({ line: pick(T.roast.other) });
   return pick(c);
@@ -1400,7 +1443,7 @@ function playIntro() {
 }
 
 // ---------------- 막말 연출: 신화 = 엄마 ----------------
-function playMythCry(line) {
+function playMythCry(line, done) {
   game.cine = new Sequence([
     {
       enter() {
@@ -1420,58 +1463,240 @@ function playMythCry(line) {
       },
     },
     { enter() { kingRig.cry = 0; kingRig.lookYaw = 0; game.spotParrot = false; }, dur: 0.4 },
-  ], () => { game.cine = null; revealResult(); });
+  ], () => { game.cine = null; done && done(); });
 }
 
-// ---------------- 막말 연출: 불발 알을 부리로 집어 창밖으로 ----------------
-function playDudThrow(line) {
-  const list = [];
-  for (let i = 0; i < N; i++) if (corn.state[i] === ST.KERNEL && corn.dud[i]) list.push(i);
-  list.sort(() => Math.random() - 0.5);
-  list.length = Math.min(list.length, CONFIG.DUD_THROW_MAX);
-  const steps = [{ enter() { kingSay(line, { hold: 1.2 }); sfx.squawk(0.9); kingRig.lookYaw = 0; }, dur: 1.4 }];
-  const hoverAt = (i) => corn.position(i, new THREE.Vector3()).add(new THREE.Vector3(0, 0.05, -0.6));
-  const toss = { from: new THREE.Vector3(), to: new THREE.Vector3() };
-  for (const i of list) {
-    steps.push(flyStep(() => hoverAt(i), 0.5, { arc: 0.45, yaw: 0, hover: true }));
-    steps.push({ // 콕 집기
-      enter() { kingRig.peck = 1; },
-      dur: 0.26,
-      update(dt, k) {
-        if (k > 0.55 && corn.state[i] === ST.KERNEL) {
-          corn.state[i] = ST.HELD;
-          game.held = i;
-          sfx.chirp(0.8, 0.08);
-        }
-      },
-    });
-    steps.push({ enter() { kingRig.peck = 0; }, dur: 0.2 });
-    steps.push({ // 휙! 창밖으로
+// ---------------- 판 끝: 못 터진 알 먹기 → 휘파람 → 행성 건설 ----------------
+function returnCamera(dur = 1.2) {
+  if (game.camLift <= 0.001 || game.cine) return;
+  game.liftAnim = { from: game.camLift, to: 0, t: 0, dur };
+}
+
+// 팬 가장자리 중 앵무새 집 쪽 지점
+function panRimSpot() {
+  const d = new THREE.Vector3(PARROT_HOME.x - PAN.x, 0, PARROT_HOME.z - PAN.z).normalize();
+  return new THREE.Vector3(PAN.x, PAN.rimY - 0.04, PAN.z).addScaledVector(d, PAN.innerRimR + 0.12);
+}
+const yawTo = (from, to) => Math.atan2(to.x - from.x, to.z - from.z);
+
+// 깡충깡충: 작은 점프 여러 번
+function hopSteps(to, hops = 3) {
+  const out = [];
+  const from = new THREE.Vector3();
+  for (let h = 1; h <= hops; h++) {
+    const k = h / hops;
+    out.push({
+      dur: 0.3,
       enter() {
-        game.held = -1;
-        corn.position(i, toss.from);
-        toss.to.copy(win.center).add(new THREE.Vector3(-0.35 + (Math.random() - 0.5) * 0.4, 0.1, 0));
-        kingRig.peck = 0.5;
-        sfx.whoosh(0.4, 0.2);
+        if (h === 1) from.copy(king.position);
+        this.a = king.position.clone();
+        this.b = from.clone().lerp(typeof to === 'function' ? to() : to, k);
+        this.y0 = king.rotation.y;
+        this.y1 = yawTo(this.a, this.b);
+        kingRig.flap = 0.15;
+        kingRig.land(-0.4); // 웅크렸다가
       },
-      dur: 0.7,
-      update(dt, k) {
-        kingRig.peck = 0.5 * (1 - k);
-        const x = toss.from.x + (toss.to.x - toss.from.x) * k;
-        const z = toss.from.z + (toss.to.z - toss.from.z) * k;
-        const y = toss.from.y + (toss.to.y - toss.from.y) * k + Math.sin(k * Math.PI) * 2.2;
-        corn.pos.set([x, y, z], i * 3);
-        corn.heldScale[i] = 1 - 0.4 * k;
-        corn.quat[i].multiply(tmpQ.setFromAxisAngle(tmpV.set(1, 0, 0), dt * 18));
+      update(dt, kk) {
+        king.position.lerpVectors(this.a, this.b, kk);
+        king.position.y += Math.sin(kk * Math.PI) * 0.3;
+        king.rotation.y = lerpAngle(this.y0, this.y1, Math.min(1, kk * 3));
       },
       exit() {
-        corn.state[i] = ST.NONE;
-        setTimeout(() => sfx.ting(0.55), 120);
+        king.position.copy(this.b);
+        kingRig.flap = 0;
+        kingRig.land(0.5);
+        sfx.bump(0.12);
       },
     });
   }
-  steps.push(flyStep(PARROT_HOME, 0.7, { arc: 0.6, yaw: PARROT_HOME_YAW, land: true }));
-  game.cine = new Sequence(steps, () => { game.cine = null; kingRig.lookYaw = 0; revealResult(); });
+  return out;
+}
+
+function eatSteps() {
+  const T = STORY_TEXT.eat;
+  const left = [];
+  for (let i = 0; i < N; i++) if (corn.state[i] === ST.KERNEL) left.push(i);
+  const rim = panRimSpot();
+  const steps = [];
+  if (!left.length) {
+    // 못 터진 알이 없으면: 팬을 쳐다보다가 "…없네."
+    steps.push({
+      enter() { kingRig.lookYaw = THREE.MathUtils.clamp(lerpAngle(0, yawTo(king.position, PAN) - king.rotation.y, 1), -0.9, 0.9); kingRig.peck = 0.3; },
+      dur: 1.0,
+    });
+    steps.push({ enter() { kingRig.peck = 0; kingSay(T.none, { hold: 1.0 }); }, until: () => !kingBubble.active });
+    steps.push({ enter() { kingRig.lookYaw = 0; }, dur: 0.2 });
+    return steps;
+  }
+  // 가까운 것부터
+  left.sort((a, b) => corn.position(a, tmpV).distanceToSquared(rim) - corn.position(b, tmpB).distanceToSquared(rim));
+  const pecks = left.slice(0, CONFIG.EAT_PECK_MAX);
+  const rest = left.slice(CONFIG.EAT_PECK_MAX);
+  steps.push(...hopSteps(rim, 3));
+  steps.push({ enter() { king.rotation.y = yawTo(king.position, PAN); kingRig.lookYaw = 0; }, dur: 0.15 });
+  const from = new THREE.Vector3();
+  for (const i of pecks) {
+    steps.push({ // 콕! 까득
+      dur: CONFIG.EAT_PECK_TIME,
+      enter() {
+        corn.position(i, from);
+        corn.state[i] = ST.HELD;
+        corn.heldScale[i] = 1;
+        kingRig.peck = 1;
+      },
+      update(dt, k) {
+        const e = Math.min(1, k * 1.8);
+        kingRig.beakWorld(tmpB);
+        corn.pos.set([from.x + (tmpB.x - from.x) * e, from.y + (tmpB.y - from.y) * e + Math.sin(e * Math.PI) * 0.12, from.z + (tmpB.z - from.z) * e], i * 3);
+        corn.heldScale[i] = 1 - 0.6 * e;
+        if (k > 0.6) kingRig.peck = 0;
+      },
+      exit() { corn.state[i] = ST.NONE; sfx.nom(); },
+    });
+  }
+  if (rest.length) {
+    const froms = rest.map((i) => corn.position(i, new THREE.Vector3()));
+    steps.push({ // 나머지는 한 번에 쓸어 먹기
+      dur: 0.8,
+      enter() {
+        rest.forEach((i) => { corn.state[i] = ST.HELD; corn.heldScale[i] = 1; });
+        kingRig.peck = 1;
+        sfx.whoosh(0.5, 0.15);
+      },
+      update(dt, k) {
+        kingRig.lookYaw = Math.sin(k * Math.PI * 2) * 0.5;
+        kingRig.beakWorld(tmpB);
+        rest.forEach((i, n) => {
+          const e = THREE.MathUtils.clamp((k - (n / rest.length) * 0.45) / 0.45, 0, 1);
+          const f = froms[n];
+          corn.pos.set([f.x + (tmpB.x - f.x) * e, f.y + (tmpB.y - f.y) * e, f.z + (tmpB.z - f.z) * e], i * 3);
+          corn.heldScale[i] = 1 - 0.7 * e;
+          if (e >= 1 && corn.state[i] === ST.HELD) { corn.state[i] = ST.NONE; if (n % 3 === 0) sfx.nom(); }
+        });
+      },
+      exit() { rest.forEach((i) => { corn.state[i] = ST.NONE; }); kingRig.peck = 0; kingRig.lookYaw = 0; sfx.crunch(); },
+    });
+  }
+  // 찡그리며 한마디
+  steps.push({
+    enter() {
+      kingRig.grimace = 1;
+      kingRig.lookYaw = -0.5;
+      kingSay(left.length >= CONFIG.EAT_MANY ? T.many : pick(T.lines), { hold: 1.1 });
+    },
+    until: () => !kingBubble.active,
+  });
+  steps.push({ enter() { kingRig.grimace = 0; kingRig.lookYaw = 0; }, dur: 0.2 });
+  steps.push(...hopSteps(PARROT_HOME, 3));
+  steps.push({ enter() { king.rotation.y = PARROT_HOME_YAW; }, dur: 0.1 });
+  return steps;
+}
+
+// 팝콘 행성: 저장된 크기와 주민으로 다시 만든다
+const P_DIR = new THREE.Vector3();
+function restorePlanet() {
+  const P = win.planet;
+  if (!save.planet.size) save.planet.size = planetSizeFor(save.earned);
+  P.setSize(save.planet.size);
+  for (const [g, x, y, z] of save.planet.res) P.addResident(P_DIR.set(x, y, z), GRADES[g].color, GRADES[g].glow);
+  if (save.ended) P.bite();
+}
+
+function harvestSteps() {
+  const P = win.planet;
+  const pops = [];
+  for (let i = 0; i < N; i++) if (corn.state[i] === ST.POP) pops.push(i);
+  pops.sort((a, b) => corn.grade[a] - corn.grade[b]);       // 등급 낮은 것부터
+  const n = pops.length;
+  const gap = n > 1 ? Math.min(CONFIG.HARVEST_GAP, (CONFIG.HARVEST_TOTAL_MAX - CONFIG.HARVEST_FLY_TIME) / (n - 1)) : 0;
+  const size0 = P.size;
+  const size1 = Math.max(size0, planetSizeFor(save.earned + game.res.earned));
+  const center = new THREE.Vector3();
+  const flights = [];
+  let t = 0, stuck = 0;
+  return [
+    { // 휘파람
+      enter() { kingRig.whistle = 1; sfx.whistle(); },
+      dur: 0.6,
+      exit() { kingRig.whistle = 0; },
+    },
+    { // 카메라가 창문 쪽으로
+      enter() { this.from = game.camLift; game.liftAnim = null; game.nightTarget = 0.5; },
+      dur: CONFIG.HARVEST_LIFT_TIME,
+      update(dt, k) { game.camLift = this.from + (1 - this.from) * ease.inOut(k); },
+    },
+    { // 팝콘이 하나씩 떠올라 행성으로
+      enter() {
+        t = 0;
+        pops.forEach((i, k) => flights.push({ i, g: corn.grade[i], start: k * gap, from: new THREE.Vector3(), ctrl: new THREE.Vector3(), dir: new THREE.Vector3(), on: false, done: false }));
+      },
+      update(dt) {
+        t += dt;
+        win.group.updateMatrixWorld();
+        P.wob.getWorldPosition(center);
+        for (const f of flights) {
+          if (f.done || t < f.start) continue;
+          const i = f.i;
+          if (!f.on) {
+            f.on = true;
+            corn.position(i, f.from);
+            corn.state[i] = ST.FLY;
+            corn.heldScale[i] = 1;
+            // 행성 표면에서 붙을 방향 (카메라 쪽 반구로)
+            f.dir.set(Math.random() - 0.5, Math.random() - 0.3, Math.random() * 0.8 + 0.5).normalize();
+            f.ctrl.copy(f.from).lerp(center, 0.45);
+            f.ctrl.y += 2.2 + Math.random() * 0.8;
+            f.ctrl.x += (Math.random() - 0.5) * 1.2;
+          }
+          const k = Math.min(1, (t - f.start) / CONFIG.HARVEST_FLY_TIME);
+          const e = k < 0.2 ? (k / 0.2) * 0.12 : 0.12 + 0.88 * ease.inOut((k - 0.2) / 0.8); // 살짝 떠오른 뒤 휙
+          const target = tmpH.copy(center).addScaledVector(f.dir, P.radius);
+          const u = 1 - e;
+          const x = u * u * f.from.x + 2 * u * e * f.ctrl.x + e * e * target.x;
+          const y = u * u * f.from.y + 2 * u * e * f.ctrl.y + e * e * target.y + (k < 0.2 ? (k / 0.2) * 0.25 : 0);
+          const z = u * u * f.from.z + 2 * u * e * f.ctrl.z + e * e * target.z;
+          corn.pos.set([x, y, z], i * 3);
+          corn.heldScale[i] = 1 - 0.7 * e;
+          corn.quat[i].multiply(tmpQ.setFromAxisAngle(tmpV.set(0, 1, 0), dt * 6));
+          if (f.g >= RARE && Math.random() < dt * 40) sparkles.burst(tmpB.set(x, y, z), GRADES[f.g].glow, 1, 0.25, 0.55); // 등급 색 꼬리
+          if (k >= 1) {
+            f.done = true;
+            corn.state[i] = ST.NONE;
+            stuck++;
+            P.setSize(size0 + (size1 - size0) * (stuck / n));
+            P.bump(f.g >= RARE ? 1.6 : 0.6);
+            sfx.stick(1 + Math.min(f.g, 3) * 0.12 + Math.random() * 0.08, f.g >= RARE ? 0.18 : 0.1);
+            if (f.g >= RARE) {
+              // 행성 표면에 주민으로 남는다 (자전 좌표로 바꿔 저장)
+              P.spin.updateMatrixWorld();
+              const local = P.spin.worldToLocal(target.clone()).normalize();
+              P.addResident(local, GRADES[f.g].color, GRADES[f.g].glow);
+              save.planet.res.push([f.g, +local.x.toFixed(3), +local.y.toFixed(3), +local.z.toFixed(3)]);
+              if (save.planet.res.length > CONFIG.PLANET_RESIDENTS_MAX) save.planet.res.shift();
+              sparkles.burst(target.clone(), GRADES[f.g].glow, 8, 0.8, 0.6);
+            }
+          }
+        }
+      },
+      until: () => stuck >= n && t >= (n ? (n - 1) * gap + CONFIG.HARVEST_FLY_TIME : 0) + 0.35,
+      exit() {
+        P.setSize(size1);
+        save.planet.size = size1;
+        writeSave();
+      },
+    },
+  ];
+}
+
+function startHarvest() {
+  setState('harvest');
+  setFire('수확 중…', false);
+  tallyRound();
+  game.scorchT = 0; // 남은 알이 그을린 색으로
+  game.cine = new Sequence([...eatSteps(), ...harvestSteps()], () => {
+    game.cine = null;
+    showResult();
+  });
 }
 const tmpQ = new THREE.Quaternion();
 
@@ -1486,32 +1711,34 @@ function startEnding() {
   document.body.classList.add('cinema');
   const P = win.planet;
   P.whole();
-  P.group.visible = false;
-  const planetWorld = () => { win.group.updateMatrixWorld(); return win.group.localToWorld(P.group.position.clone()); };
+  game.liftAnim = null;
+  const lift0 = game.camLift;
+  const planetWorld = () => { win.group.updateMatrixWorld(); return P.wob.getWorldPosition(new THREE.Vector3()); };
   const biteSpot = () => planetWorld().add(new THREE.Vector3(0.72, -0.98, 0.45));
   game.cine = new Sequence([
-    { enter() { game.nightTarget = 1; }, dur: 1.8, update: (dt, k) => { game.camLift = ease.inOut(k); } },
+    { enter() { game.nightTarget = 1; }, dur: 1.8, update: (dt, k) => { game.camLift = lift0 + (1 - lift0) * ease.inOut(k); } },
     flyStep(PARROT_PERCH, 1.0, { arc: 1.2, yaw: 0.2, land: true }),
-    { // 창밖 밤하늘에 팝콘 행성이 떠오른다
+    { // 다 자란 팝콘 행성이 창밖 밤하늘에서 반짝이며 둥실 떠오른다
       enter() {
-        P.group.visible = true;
-        P.group.scale.setScalar(0.01);
+        P.setSize(CONFIG.PLANET_MAX);
         sfx.rise();
+        this.y0 = P.group.position.y;
       },
       dur: 2.8,
       update(dt, k) {
-        P.group.position.y = -1.0 + 0.8 * ease.outCubic(k);
-        P.group.scale.setScalar(Math.max(0.01, ease.outBack(Math.min(1, k * 1.25))));
+        P.group.position.y = this.y0 + Math.sin(k * Math.PI) * 0.12;
+        if (Math.random() < dt * 4) P.bump(0.8);
         if (Math.random() < dt * 12) sparkles.burst(planetWorld(), '#ffe7a0', 2, 0.9, 0.8);
       },
     },
     { enter: () => { sfx.squawk(1.2); kingSay(T.ending.back, { hold: 1.8 }); }, until: () => !kingBubble.active },
     flyStep(biteSpot, 0.8, { arc: 0.3, yaw: Math.atan2(-0.72, -0.45), hover: true }),
-    { enter() { P.group.rotation.y = 0; kingRig.peck = 1; }, dur: 0.3 },
+    { enter() { P.spin.rotation.y = 0; kingRig.peck = 1; }, dur: 0.3 },
     { // 앙!
       enter() {
         sfx.crunch();
         P.bite();
+        P.bump(2);
         kingRig.peck = 0;
         game.shake = Math.max(game.shake, 0.12);
         sparkles.burst(planetWorld().add(new THREE.Vector3(0.25, 0, 0.1)), '#f7f1e3', 26, 1.6, 0.9);
@@ -1627,6 +1854,14 @@ function updateStory(realDt) {
     if (Math.abs(h.rotation.y) < 0.01) { h.rotation.y = 0; game.doorT = -1; sfx.tick(0.2); }
   }
   win.update(realDt, game.realT);
+  // 카메라 복귀 (연출이 카메라를 쥐고 있지 않을 때)
+  if (game.liftAnim && !game.cine) {
+    const A = game.liftAnim;
+    A.t += realDt;
+    const k = Math.min(1, A.t / A.dur);
+    game.camLift = A.from + (A.to - A.from) * ease.inOut(k);
+    if (k >= 1) { game.liftAnim = null; game.nightTarget = 0; }
+  }
   game.night += (game.nightTarget - game.night) * Math.min(1, realDt * 1.5);
 }
 
@@ -1881,10 +2116,7 @@ function frame(now) {
       break;
     }
     case 'cooling':
-      if (game.stateT > 1.2) showResult();
-      break;
-    case 'clearing':
-      if (!corn.collecting && game.stateT > 0.5) startRound();
+      if (game.stateT > 0.6) startHarvest();
       break;
   }
 
@@ -1928,11 +2160,7 @@ applyUpgrades();
 // 저장된 스토리 진행 상태
 king.visible = save.introSeen;
 if (save.introSeen) win.crack();          // 인트로에서 깨진 창문은 그대로
-if (save.ended) {                          // 반쪽이 된 행성이 창밖에 떠 있다
-  win.planet.group.visible = true;
-  win.planet.group.position.y = -0.2;
-  win.planet.bite();
-}
+restorePlanet();                           // 저장된 팝콘 행성 (크기, 주민, 엔딩 뒤엔 반쪽)
 if (save.regIntro) ui.regBtn.classList.remove('hidden');
 updateRebuild();
 
@@ -1944,5 +2172,5 @@ requestAnimationFrame(frame);
 // 디버그 핸들
 window.__game = {
   game, corn, sfx, K, showResult, save, stats, CONFIG, STORY_TEXT, applyUpgrades, setWallet, chainNote, beatInterval,
-  king, kingRig, kingBubble, win, startEnding, playIntro, openRegistry, writeSave, updateRebuild, playDudThrow, playMythCry,
+  king, kingRig, kingBubble, win, startEnding, playIntro, openRegistry, writeSave, updateRebuild, playMythCry, startHarvest,
 };

@@ -584,4 +584,54 @@ export class Sfx {
     const t = this.now;
     [1568, 2093, 2637].forEach((f, i) => this.tone('sine', f, t + i * 0.07, 0.002, 0.08, 0.25));
   }
+
+  // 앵무새 휘파람: 짧게 두 번 올라가는 "휘—익"
+  whistle() {
+    if (!this.ok) return;
+    const t = this.now;
+    [[0, 0.16, 1100, 1500], [0.2, 0.32, 1250, 2300]].forEach(([dt, d, f0, f1]) => {
+      const o = this.ctx.createOscillator();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(f0, t + dt);
+      o.frequency.exponentialRampToValueAtTime(f1, t + dt + d);
+      const lfo = this.ctx.createOscillator();
+      lfo.frequency.value = 9;
+      const lg = this.ctx.createGain();
+      lg.gain.value = 18;
+      lfo.connect(lg).connect(o.frequency);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t + dt);
+      g.gain.linearRampToValueAtTime(0.16, t + dt + 0.03);
+      g.gain.setValueAtTime(0.16, t + dt + d - 0.04);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dt + d + 0.05);
+      o.connect(g).connect(this.master);
+      o.start(t + dt); lfo.start(t + dt);
+      o.stop(t + dt + d + 0.1); lfo.stop(t + dt + d + 0.1);
+    });
+    this._burst(t, 0.45, 'bandpass', 1800, 2, 0.03, 0.05); // 바람 소리 살짝
+  }
+
+  // 알 하나 "까득"
+  nom() {
+    if (!this.ok) return;
+    const t = this.now;
+    this._burst(t, 0.025, 'bandpass', 2600 + Math.random() * 800, 1.6, 0.4);
+    this._burst(t + 0.035, 0.03, 'bandpass', 1700 + Math.random() * 600, 1.4, 0.3);
+    this.tone('sine', 180 + Math.random() * 40, t, 0.002, 0.18, 0.05);
+  }
+
+  // 팝콘이 행성에 "톡" 붙는 소리 (p: 음높이 배율)
+  stick(p = 1, vol = 0.12) {
+    if (!this.ok) return;
+    const t = this.now;
+    const o = this.ctx.createOscillator();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(720 * p, t);
+    o.frequency.exponentialRampToValueAtTime(420 * p, t + 0.06);
+    const g = this.ctx.createGain();
+    this.env(g, t, 0.002, vol, 0.08);
+    o.connect(g).connect(this.master);
+    o.start(t);
+    o.stop(t + 0.12);
+  }
 }

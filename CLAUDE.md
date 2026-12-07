@@ -16,7 +16,7 @@ GitHub Pages용 3D 팝콘 게임 프로토타입. 빌드 없음: `index.html` + 
 | `js/audio.js` | Web Audio 합성 효과음 (`Sfx`), 첫 터치에서 unlock |
 | `js/fx.js` | 반짝이·글로우·빛기둥 등 등급 연출 |
 | `js/parrot.js` | 꼬꼬마 3세/4세 앵무새 모델(`makeParrot`)과 애니메이션(`ParrotRig`: 말하기·가리키기·날기·쪼기·오열·왕관 튕김) |
-| `js/story.js` | 창문(눈·깨짐·팝콘 행성), 작은 찬장, 말풍선(`Bubble`, 타자 효과), 연출 순서 실행기(`Sequence`) |
+| `js/story.js` | 창문(별·눈·깨짐·팝콘 행성: 크기·주민·출렁임·자전), 작은 찬장, 말풍선(`Bubble`, 타자 효과), 연출 순서 실행기(`Sequence`) |
 
 ## 규칙
 
@@ -70,12 +70,26 @@ GitHub Pages용 3D 팝콘 게임 프로토타입. 빌드 없음: `index.html` + 
 
 ## 게임 흐름
 
-`intro(시작 메모) → [story: 오프닝, 처음 한 번] → pour → settle → ready → lighting → heating → cooling → result → clearing`
+`intro(시작 메모) → [story: 오프닝, 처음 한 번] → pour → settle → ready → lighting → heating → cooling → harvest → result → (다시 하기) pour`
 - 연출 중에는 `game.cine`(Sequence)가 돌고, 위쪽 UI는 `body.cinema`로 숨긴다. 카메라는 `game.camLift`(0 평소 ↔ 1 창문 올려다보기)로 옮긴다.
 - 불은 `FIRE_DURATION`(8s, 불 레벨당 +2s), 마지막 `FIRE_FADE` 1.5s 동안 줄어든다.
-- 불량 알(`DUD_CHANCE` 0.15, 옥수수 품종 레벨당 −0.03)은 안 터지고 결과에서 그을린 갈색.
+- 불량 알(`DUD_CHANCE` 0.15, 옥수수 품종 레벨당 −0.03)은 안 터지고 판이 끝나면 그을린 갈색.
 - `heating → cooling`: 불이 꺼지고, 맨 앞 알·대기열이 비고, 퐁까지 끝나면.
-- 결과 메모: 등급별 개수, 최장 연쇄, 터진/못 터진 수, 해바라기씨(카운트업).
+- 결과 메모: 등급별 개수, 최장 연쇄, 터진/못 터진 수, 해바라기씨(카운트업). 집계는 수확 전에 `tallyRound()`로 `game.res`에 담아 둔다.
+
+## 판 끝: 못 터진 알 먹기 → 행성 건설 (`startHarvest`)
+
+그릇에 담는 연출은 없다. 불이 꺼지고 연쇄가 다 끝나면 `harvest` 상태에서 한 Sequence로:
+1. **못 터진 알 먹기** (`eatSteps`): 앵무새가 팬 가장자리로 깡충깡충(`hopSteps`) → 가까운 알부터 하나씩 쪼아 먹기(`EAT_PECK_TIME` 0.25s, "까득" `sfx.nom`), 최대 `EAT_PECK_MAX` 8개, 나머지는 한 번에 쓸어 먹기 → 찡그리며(`ParrotRig.grimace`: 눈 가늘게, 볏 축) `STORY_TEXT.eat.lines` 중 랜덤. `EAT_MANY`(10)개 이상이면 `eat.many`, 0개면 팬을 쳐다보다 `eat.none`. 그리고 집으로 깡충깡충.
+2. **휘파람** (`sfx.whistle`, `ParrotRig.whistle`).
+3. **카메라**가 `HARVEST_LIFT_TIME`(1.2s) 동안 창문 쪽으로(`camLift` → 1).
+4. **팝콘이 행성으로**: 등급 낮은 것부터 `HARVEST_GAP`(0.03s) 간격으로 떠올라 곡선을 그리며 날아가(`ST.FLY`) 표면에 "톡"(`sfx.stick`) 붙고 행성이 출렁(`planet.bump`). 많으면 간격을 줄여 `HARVEST_TOTAL_MAX`(3s) 안에. 레어 이상은 등급 색 꼬리를 남기고 표면에 **주민**으로 남는다.
+5. 결과 메모(정산) → 앵무새 평가 대사 → `afterRoast` → 카메라가 팬 시점으로(`returnCamera`, `game.liftAnim`).
+
+### 팝콘 행성 (`js/story.js makePlanet`, 창문 안)
+- 흰 팝콘 덩어리로 울퉁불퉁, 툰 셰이딩 + 외곽선, 천천히 자전(`spin`). 출렁임은 `wob` 스프링.
+- 크기 = `PLANET_MIN`(0.15) ~ `PLANET_MAX`(1.0), 재건율(누적 해바라기씨 / `GOAL_SEEDS`)에 비례. 수확 중 팝콘이 붙을 때마다 조금씩 자란다.
+- 저장: `save.planet = { size, res: [[등급, x, y, z], ...] }` (주민 방향은 자전 좌표, 최대 `PLANET_RESIDENTS_MAX`). 로드 때 `restorePlanet()`. 엔딩 뒤에는 반쪽(`bite`).
 
 ## 캐릭터
 
@@ -97,7 +111,7 @@ GitHub Pages용 3D 팝콘 게임 프로토타입. 빌드 없음: `index.html` + 
 - 이상한 팝콘 = 팝콘으로 환생한 행성 주민. 도감 이름은 **왕실 주민등록부**(`STORY_TEXT.residents`, 신화 = 국왕의 엄마).
 - 목표: 지금까지 번 해바라기씨(`save.earned`, 상점에서 써도 줄지 않음) 50,000 → 재건 완료. 위쪽 가운데 "팝콘 행성 재건율 N%".
 - **오프닝**(처음 한 번, 약 25초, `playIntro`): 밤 부엌 → 창밖 눈 → 쨍그랑+흔들림, 빙글빙글 날아와 쿵 착지, 왕관이 튕겼다 다시 머리에 → 대사 5줄 → 날개로 찬장 가리킴, 문이 혼자 열리고 작은 봉지가 굴러 나옴 → "자, 일해라." → [어… 네…] 버튼. 본 뒤엔 `save.introSeen`.
-- **엔딩**(`startEnding`, 50,000 달성 후 정산이 끝나면 한 번): 창밖에 팝콘 행성이 떠오름 → "됐다! …근데 배고프다." → 한 입 먹어 반쪽 → "…다시 일해라." 이후에도 계속 플레이, 창밖에는 반쪽 행성.
+- **엔딩**(`startEnding`, 50,000 달성 후 정산이 끝나면 한 번): 다 자란 팝콘 행성이 창밖에서 반짝이며 둥실 → "됐다! …근데 배고프다." → 한 입 먹어 반쪽 → "…다시 일해라." 이후에도 계속 플레이, 창밖에는 반쪽 행성.
 
 ## 튜토리얼 (첫 3판)
 
@@ -109,7 +123,8 @@ GitHub Pages용 3D 팝콘 게임 프로토타입. 빌드 없음: `index.html` + 
 ## 판 종료 막말 평가 (결과창 위 말풍선)
 
 - 신화 → 화면 어둡게 + 스포트라이트 아래 오열 "엄마아아아!!!" 후 결과 메모.
-- 그 외에는 해당하는 것 중 랜덤: 에픽 이상 / 최장 연쇄 ≥ `CHAIN_ROAST_MIN` / 불발 ≥ `DUD_ROAST_MIN`(부리로 집어 창밖으로 던진 뒤 결과 메모) / 일반이 절반 이상. 아무것도 없으면 `roast.other`.
+- 그 외에는 해당하는 것 중 랜덤: 에픽 이상 / 최장 연쇄 ≥ `CHAIN_ROAST_MIN` / 일반이 절반 이상. 아무것도 없으면 `roast.other`. (못 터진 알 평가는 먹기 연출에서 한다)
+- 평가는 결과 메모가 뜬 뒤 창문 시점에서 나오고, 끝나면 카메라가 팬으로 돌아온다.
 
 ## 초반 밸런스
 

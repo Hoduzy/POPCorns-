@@ -186,11 +186,13 @@ export class ParrotRig {
     this.cry = 0;           // 0~1: 오열 (떨림)
     this.peck = 0;          // 0~1: 고개 숙여 쪼기
     this.lookYaw = 0;       // 고개 돌리기 (라디안)
+    this.grimace = 0;       // 0~1: 찡그림 (눈 가늘게, 볏 축)
+    this.whistle = 0;       // 0~1: 휘파람 (고개 들고 부리 살짝)
     this.squash = 0;        // 착지 찌그러짐 (튕기며 0으로 돌아옴)
     this.squashV = 0;
     this.blinkT = 2;
     this.crownT = -1;       // 왕관 튕김 연출 진행 시간
-    this._pt = 0; this._fl = 0; this._cr = 0; this._pk = 0; this._yaw = 0; this._talk = 0;
+    this._gr = 0; this._wh = 0; this._pt = 0; this._fl = 0; this._cr = 0; this._pk = 0; this._yaw = 0; this._talk = 0;
   }
 
   bounceCrown() { if (this.u.crown) this.crownT = 0; }
@@ -208,6 +210,8 @@ export class ParrotRig {
     this._cr = k(this._cr, this.cry, 6);
     this._pk = k(this._pk, this.peck, 14);
     this._yaw = k(this._yaw, this.lookYaw, 5);
+    this._gr = k(this._gr, this.grimace, 8);
+    this._wh = k(this._wh, this.whistle, 10);
 
     // 착지 찌그러짐 (용수철)
     this.squashV += (-this.squash * 220 - this.squashV * 14) * dt;
@@ -226,18 +230,18 @@ export class ParrotRig {
     // 고개
     u.head.rotation.y = this._yaw + this._talk * Math.sin(t * 5.3) * 0.12;
     u.head.rotation.z = Math.sin(t * 0.9) * 0.05 + this._talk * Math.sin(t * 7) * 0.06;
-    u.head.rotation.x = this._pk * 0.35 - this._cr * 0.35;
+    u.head.rotation.x = this._pk * 0.35 - this._cr * 0.35 - this._wh * 0.35 + this._gr * 0.12;
 
     // 볏 흔들림: 말할 때 크게, 평소 살랑
-    const wob = 0.05 + this._talk * 0.22 + this._cr * 0.3;
+    const wob = (0.05 + this._talk * 0.22 + this._cr * 0.3) * (1 - this._gr * 0.7);
     u.crestFeathers.forEach((f, i) => {
       f.rotation.z = Math.sin(t * 13 + i * 0.9) * wob * 0.6;
       f.userData.rx ??= f.rotation.x;
-      f.rotation.x = f.userData.rx + Math.sin(t * 11 + i) * wob * 0.5;
+      f.rotation.x = f.userData.rx + Math.sin(t * 11 + i) * wob * 0.5 - this._gr * (0.9 + i * 0.12); // 찡그리면 볏이 뒤로 축
     });
 
     // 부리 뻐끔
-    u.beakLower.rotation.x = (this._talk * (0.5 + 0.5 * Math.sin(t * 22)) * 0.45) + this._cr * 0.5 + this._pk * 0.3;
+    u.beakLower.rotation.x = this._wh * 0.12 + (this._talk * (0.5 + 0.5 * Math.sin(t * 22)) * 0.45) + this._cr * 0.5 + this._pk * 0.3;
 
     // 날개: 날갯짓 / 가리키기 / 오열 시 얼굴 가리기
     u.wings.forEach((w) => {
@@ -260,6 +264,7 @@ export class ParrotRig {
     if (this.blinkT < 0.12) blink = Math.abs(this.blinkT - 0.06) / 0.06;
     if (this.blinkT < 0) this.blinkT = 2 + Math.random() * 3;
     if (this._cr > 0.3) blink = 0.25; // 질끈 감고 운다
+    blink = Math.min(blink, 1 - this._gr * 0.68); // 찡그리면 눈을 가늘게
     u.eyes.forEach((e) => { e.scale.y = Math.max(0.1, blink); });
 
     // 왕관이 튕겨 올랐다가 다시 머리에

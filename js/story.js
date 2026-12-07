@@ -130,10 +130,9 @@ export function makeWindow(scene) {
   sill.position.set(0, -W.h / 2 - th - 0.04, 0.2);
   g.add(sill);
 
-  // 팝콘 행성 (엔딩)
+  // 팝콘 행성: 수확한 팝콘이 날아와 붙어서 자란다
   const planet = makePlanet();
-  planet.group.position.set(-0.5, -0.2, 0.18);
-  planet.group.visible = false;
+  planet.group.position.set(-0.45, 0.05, 0.3);
   g.add(planet.group);
 
   return {
@@ -166,24 +165,27 @@ export function makeWindow(scene) {
         }
       }
       snowGeo.attributes.position.needsUpdate = true;
-      if (planet.group.visible) planet.group.rotation.y += dt * 0.25;
+      planet.update(dt);
     },
   };
 }
 
-// 팝콘 알갱이로 뒤덮인 작은 행성. bite() 하면 오른쪽 반이 사라진다.
+// 흰 팝콘 덩어리로 울퉁불퉁한 행성. setSize 로 크기(0.15~1.0), stick 으로 팝콘이 "톡" 붙고,
+// addResident 로 레어 이상 주민이 표면에 남아 같이 자전한다. bite() 하면 오른쪽 반이 사라진다(엔딩).
+const PLANET_R = 0.42;
 function makePlanet() {
-  const group = new THREE.Group();
-  const spin = new THREE.Group();
-  group.add(spin);
-  const R = 0.42;
+  const group = new THREE.Group();   // 창 안의 자리
+  const wob = new THREE.Group();     // 크기 + 출렁임
+  const spin = new THREE.Group();    // 자전
+  group.add(wob);
+  wob.add(spin);
   const right = new THREE.Group();
   const left = new THREE.Group();
   spin.add(left, right);
-  // 속(반구 두 개) + 잘린 단면
-  const coreMat = toon(0xf1e2bd);
+  const R = PLANET_R;
+  const coreMat = toon(0xf4ead2);
   const half = (phiStart) => {
-    const m = toonMesh(new THREE.SphereGeometry(R * 0.86, 20, 14, phiStart, Math.PI), 0xf1e2bd, { outline: 0.012 });
+    const m = toonMesh(new THREE.SphereGeometry(R * 0.86, 20, 14, phiStart, Math.PI), 0xf4ead2, { outline: 0.012, cast: false });
     m.material = coreMat;
     return m;
   };
@@ -193,37 +195,65 @@ function makePlanet() {
   cut.rotation.y = Math.PI / 2;
   cut.visible = false;
   spin.add(cut);
-  // 팝콘 덩어리
+  // 흰 팝콘 덩어리
   const r = mulberry(11);
   const parts = [];
   for (let k = 0; k < 5; k++) {
-    const s = new THREE.SphereGeometry(0.06 + r() * 0.03, 8, 6);
+    const sg = new THREE.SphereGeometry(0.06 + r() * 0.03, 8, 6);
     const a = r() * 6.28, b = r() * 3.14;
-    s.translate(Math.sin(b) * Math.cos(a) * 0.06, Math.cos(b) * 0.06, Math.sin(b) * Math.sin(a) * 0.06);
-    parts.push(s);
+    sg.translate(Math.sin(b) * Math.cos(a) * 0.06, Math.cos(b) * 0.06, Math.sin(b) * Math.sin(a) * 0.06);
+    parts.push(sg);
   }
   const puffGeo = mergeGeometries(parts);
-  const cols = [0xf7f1e3, 0xf2da88, 0xa9d9f5, 0xbfa2ea, 0xf7f1e3, 0xf7f1e3];
-  for (let i = 0; i < 64; i++) {
-    const u = (i + 0.5) / 64;
+  const whites = [0xfaf5e8, 0xf7f1e3, 0xfffbf0, 0xf2e8cf];
+  for (let i = 0; i < 70; i++) {
+    const u = (i + 0.5) / 70;
     const phi = Math.acos(1 - 2 * u);
     const theta = i * 2.399;
     const d = new THREE.Vector3(Math.sin(phi) * Math.cos(theta), Math.cos(phi), Math.sin(phi) * Math.sin(theta));
-    const m = toonMesh(puffGeo, cols[i % cols.length], { outline: 0.01, cast: false });
+    const m = toonMesh(puffGeo, whites[i % whites.length], { outline: 0.01, cast: false });
     m.position.copy(d).multiplyScalar(R * 0.88);
     m.rotation.set(r() * 6, r() * 6, r() * 6);
+    m.scale.setScalar(0.85 + r() * 0.4);
     (d.x > 0 ? right : left).add(m);
   }
-  // 작은 고리
-  const ring = toonMesh(new THREE.TorusGeometry(R * 1.35, 0.025, 6, 40), 0xf2da88, { outline: 0.008, cast: false });
-  ring.rotation.x = Math.PI / 2 - 0.35;
-  spin.add(ring);
   spin.rotation.z = 0.2;
-  return {
-    group, spin, right, cut, ring,
-    whole() { right.visible = true; cut.visible = false; ring.visible = true; },
-    bite() { right.visible = false; cut.visible = true; ring.visible = false; },
+
+  const residentMeshes = [];
+  const state = { size: 0.15, wobble: 0, wobbleV: 0, bitten: false };
+  const P = {
+    group, wob, spin, right, cut,
+    get size() { return state.size; },
+    // 세계 좌표 기준 반지름 (팝콘이 날아와 붙는 곳)
+    get radius() { return R * 0.95 * state.size; },
+    setSize(s) { state.size = s; },
+    // 팝콘이 붙을 때 출렁
+    bump(power = 1) { state.wobbleV += 2.2 * power; },
+    // 레어 이상 주민: dir 은 행성(spin) 기준 방향, color/glow 는 등급 색
+    addResident(dir, color, glow) {
+      const m = toonMesh(puffGeo, color, { outline: 0.009, cast: false, matOpts: { emissive: new THREE.Color(glow || color), emissiveIntensity: 0.35 } });
+      m.position.copy(dir).normalize().multiplyScalar(R * 0.98);
+      m.rotation.set(r() * 6, r() * 6, r() * 6);
+      m.scale.setScalar(1.15);
+      (m.position.x > 0 ? right : left).add(m);
+      residentMeshes.push(m);
+      if (residentMeshes.length > 120) {
+        const old = residentMeshes.shift();
+        old.parent && old.parent.remove(old);
+      }
+      return m;
+    },
+    whole() { state.bitten = false; right.visible = true; cut.visible = false; },
+    bite() { state.bitten = true; right.visible = false; cut.visible = true; },
+    update(dt) {
+      spin.rotation.y += dt * 0.22;
+      state.wobbleV += (-state.wobble * 160 - state.wobbleV * 9) * dt;
+      state.wobble += state.wobbleV * dt;
+      const w = state.wobble * 0.08;
+      wob.scale.set(state.size * (1 + w), state.size * (1 - w * 0.8), state.size * (1 + w));
+    },
   };
+  return P;
 }
 
 // ---------------- 작은 찬장 (조리대 위, 안에서 옥수수 봉지가 굴러 나온다) ----------------

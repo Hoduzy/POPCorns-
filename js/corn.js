@@ -5,7 +5,7 @@ import { toon, instancedToon } from './toon.js';
 import { PAN, panInnerRadius } from './kitchen.js';
 
 export const N = 250; // 최대 알 개수 (가장 큰 팬 기준). 실제 개수는 팬 단계에 따라 쏟는 양으로 정해진다
-export const ST = { NONE: 0, KERNEL: 1, POP: 3, COLLECT: 4, HELD: 5 }; // HELD: 앵무새가 부리로 집은 알 (물리 없음)
+export const ST = { NONE: 0, KERNEL: 1, POP: 3, COLLECT: 4, HELD: 5, FLY: 6 }; // HELD: 앵무새가 먹는 알, FLY: 행성으로 날아가는 팝콘 (둘 다 물리 없음)
 
 const G = -14;           // 중력 (보기 좋게 조정한 값)
 const KERNEL_R = 0.05;
@@ -423,7 +423,7 @@ export class Corn {
         m.compose(v, this.quat[i], s);
         this.kernels.setMatrixAt(i, m);
         this.popcorn.setMatrixAt(i, this._zero);
-      } else if (st === ST.POP || st === ST.COLLECT) {
+      } else if (st === ST.POP || st === ST.COLLECT || st === ST.FLY) {
         let sc, stretch = 1;
         if (st === ST.POP) {
           // 스쿼시 앤 스트레치: 0.12초 동안 0.6 → 1.25 → 1.0, 커질 때는 위로 늘어나고 돌아올 때는 납작하게
@@ -437,6 +437,8 @@ export class Corn {
             sc = 1.25 - 0.25 * a * a * (3 - 2 * a);
             stretch = 1 + 0.22 * Math.cos(a * Math.PI * 0.5) - 0.16 * Math.sin(a * Math.PI);
           }
+        } else if (st === ST.FLY) {
+          sc = this.heldScale[i];
         } else {
           sc = 1 - THREE.MathUtils.clamp((this.collect[i].t - this.collect[i].delay - 0.4) / 0.15, 0, 1) * 0.9;
         }
